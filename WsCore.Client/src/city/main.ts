@@ -16,6 +16,11 @@ const keyboard = new Map([
   ['Space', DriveKey.Handbrake],
 ]);
 const colors = [0x499c99, 0xcb6951, 0x7d8ec7, 0xa2a356, 0xb47caa];
+const renderShortEdge = 180;
+const cameraHalfShortEdge = 13;
+const cameraHeight = 62;
+const cameraDepth = 24;
+const groundProjection = cameraHeight / Math.hypot(cameraHeight, cameraDepth);
 
 interface CarView {
   model: THREE.Group;
@@ -29,9 +34,10 @@ function start(status: HTMLElement): void {
   const viewport = document.querySelector<HTMLElement>('#viewport')!;
   const speed = document.querySelector<HTMLOutputElement>('#speed')!;
   const renderer = new THREE.WebGLRenderer({ antialias: false });
-  viewport.appendChild(renderer.domElement);
-  renderer.domElement.tabIndex = 0;
-  renderer.domElement.addEventListener('pointerdown', () => renderer.domElement.focus());
+  const canvas = renderer.domElement;
+  viewport.appendChild(canvas);
+  canvas.tabIndex = 0;
+  canvas.addEventListener('pointerdown', () => canvas.focus());
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x151f21);
   scene.add(new THREE.HemisphereLight(0xffecd0, 0x3e5a67, 1.65));
@@ -41,18 +47,30 @@ function start(status: HTMLElement): void {
   buildDistrict(scene);
 
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
+  const cameraFocus = new THREE.Vector3();
+  let worldUnitsPerPixel = 1;
   function resize(): void {
     const { clientWidth: width, clientHeight: height } = viewport;
     if (!width || !height) return;
-    const halfY = Math.max(19, (24 * height) / width);
-    const halfX = halfY * (width / height);
+    // Scale completed pixels by an integer. Clip the few excess edge pixels
+    // when the viewport isn't an exact multiple of the low-resolution buffer.
+    const scale = Math.max(1, Math.round(Math.min(width, height) / renderShortEdge));
+    const renderWidth = Math.ceil(width / scale);
+    const renderHeight = Math.ceil(height / scale);
+    renderer.setSize(renderWidth, renderHeight, false);
+    canvas.style.width = `${renderWidth * scale}px`;
+    canvas.style.height = `${renderHeight * scale}px`;
+    canvas.style.left = `${Math.floor((width - renderWidth * scale) / 2)}px`;
+    canvas.style.top = `${Math.floor((height - renderHeight * scale) / 2)}px`;
+
+    worldUnitsPerPixel = (2 * cameraHalfShortEdge) / Math.min(renderWidth, renderHeight);
+    const halfX = (renderWidth * worldUnitsPerPixel) / 2;
+    const halfY = (renderHeight * worldUnitsPerPixel) / 2;
     camera.left = -halfX;
     camera.right = halfX;
     camera.top = halfY;
     camera.bottom = -halfY;
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(0.85 * Math.min(devicePixelRatio, 1.5));
-    renderer.setSize(width, height, false);
   }
   new ResizeObserver(resize).observe(viewport);
   resize();
@@ -190,8 +208,15 @@ function start(status: HTMLElement): void {
       if (status.textContent !== message) status.textContent = message;
     }
     speed.value = String(online && local ? Math.round(Math.abs(local.pose.speed) * 3.6) : 0);
-    camera.position.set(target.x, 62, target.z + 24);
-    camera.lookAt(target);
+    // Keep the static world on the same raster grid while the camera follows the car.
+    const depthPerPixel = worldUnitsPerPixel / groundProjection;
+    cameraFocus.set(
+      Math.round(target.x / worldUnitsPerPixel) * worldUnitsPerPixel,
+      0,
+      Math.round(target.z / depthPerPixel) * depthPerPixel
+    );
+    camera.position.set(cameraFocus.x, cameraHeight, cameraFocus.z + cameraDepth);
+    camera.lookAt(cameraFocus);
     renderer.render(scene, camera);
     requestAnimationFrame(draw);
   }
