@@ -21,9 +21,28 @@ main,
 }
 
 #viewport canvas {
-  position: absolute;
   display: block;
-  image-rendering: pixelated;
+}
+
+#tags {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  translate: -50% -100%;
+  padding: 0.1rem 0.4rem;
+  background: #141d1ded;
+  border: 1px solid #827350;
+  color: #f2e7cb;
+  font-size: 0.72rem;
+  white-space: nowrap;
+  will-change: transform;
 }
 
 .district,

@@ -151,7 +151,7 @@ public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMes
     {
         if (MathF.Abs(x) + CarRadius > Map.Limit || MathF.Abs(z) + CarRadius > Map.Limit)
             return true;
-        foreach (var building in Map.Buildings)
+        foreach (var building in Map.Obstacles)
         {
             var dx = MathF.Max(0, MathF.Abs(x - building.X) - building.Width / 2);
             var dz = MathF.Max(0, MathF.Abs(z - building.Z) - building.Depth / 2);
@@ -176,7 +176,12 @@ public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMes
         return JsonSerializer.Deserialize<District>(stream, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
     }
 
-    private sealed record District(float Limit, Building[] Buildings);
+    private sealed record District(float Limit, Building[] Buildings, Building[]? Props)
+    {
+        /// <summary>Buildings, then trees, lamps and containers: every box a car stops at.</summary>
+        public Building[] Obstacles { get; } = [.. Buildings, .. Props ?? []];
+    }
+
     private sealed record Building(float X, float Z, float Width, float Depth);
     private sealed class Driver
     {

@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { cityBridgeSource, DriveKey, type CityCar, type CityState } from './CityBridge';
 import { CarSnapshots, CityPlayback, type CarPose } from './CityPlayback';
-import { carBearing, snapPixel } from './CarVoxels';
-import { CarAtlas, voxelCarMaterial } from './CarView';
-import { buildDistrict, label } from './DistrictView';
+import { carRadius, mapBlocked, PredictedCar, type Blocked } from './Driving';
+import { PixelView } from './render/PixelView';
+import { voxelGeometry, voxelMaterial, xrayMaterial } from './render/VoxelMaterial';
+import { taxiMesh } from './world/CarModel';
+import { buildCity, cityMap, type CityMeshes } from './world/CityWorld';
 import './city.css';
 
 const keyboard = new Map([
@@ -17,69 +19,67 @@ const keyboard = new Map([
   ['ArrowRight', DriveKey.Right],
   ['Space', DriveKey.Handbrake],
 ]);
-const colors = [0x499c99, 0xcb6951, 0x7d8ec7, 0xa2a356, 0xb47caa];
-const renderShortEdge = 180;
-const cameraHalfShortEdge = 13;
-const cameraHeight = 62;
-const cameraDepth = 24;
-const cameraDistance = Math.hypot(cameraHeight, cameraDepth);
-const groundProjection = cameraHeight / cameraDistance;
+const ownColor = 0xf2b632;
+const colors = [0x3f9a96, 0xc9563f, 0x6f86d0, 0x9da447, 0xb46aa6, 0xe0e0d8];
+/** Where the sun comes from: high, from the back left, so shadows fall to the lower right. */
+const sunDirection = new THREE.Vector3(-0.42, 0.82, -0.12).normalize();
+const shadowMapSize = 2048;
 
 interface CarView {
-  model: THREE.Sprite;
-  color: number;
-  tag: THREE.Sprite;
-  state: CityCar;
+  group: THREE.Group;
+  tag: HTMLElement | null;
+  name: string | null;
   snapshots: CarSnapshots;
   pose: CarPose;
+  y: number;
 }
 
-function start(status: HTMLElement): void {
+function start(status: HTMLElement, world: CityMeshes): void {
   const viewport = document.querySelector<HTMLElement>('#viewport')!;
+  const tags = document.querySelector<HTMLElement>('#tags')!;
   const speed = document.querySelector<HTMLOutputElement>('#speed')!;
-  const renderer = new THREE.WebGLRenderer({ antialias: false });
-  const canvas = renderer.domElement;
-  viewport.appendChild(canvas);
+  const view = new PixelView(viewport);
+  const canvas = view.renderer.domElement;
   canvas.tabIndex = 0;
   canvas.addEventListener('pointerdown', () => canvas.focus());
+
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x151f21);
-  scene.add(new THREE.HemisphereLight(0xffecd0, 0x3e5a67, 1.65));
-  const sun = new THREE.DirectionalLight(0xffc28d, 1.6);
-  sun.position.set(-30, 55, 24);
-  scene.add(sun);
-  buildDistrict(scene);
+  scene.background = new THREE.Color(0x3d6b2c);
+  scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x6a5a44, 1.45));
+  const sun = new THREE.DirectionalLight(0xfff0d4, 2.7);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(shadowMapSize, shadowMapSize);
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.04;
+  scene.add(sun, sun.target);
+  const sunBasis = new THREE.Matrix4().lookAt(
+    sunDirection,
+    new THREE.Vector3(),
+    new THREE.Vector3(0, 1, 0)
+  );
+  const sunRight = new THREE.Vector3().setFromMatrixColumn(sunBasis, 0);
+  const sunUp = new THREE.Vector3().setFromMatrixColumn(sunBasis, 1);
+  let shadowHalf = 0;
 
-  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
-  const cameraFocus = new THREE.Vector3();
-  const carAtlas = new CarAtlas(groundProjection, cameraDepth / cameraDistance);
-  let worldUnitsPerPixel = 1;
-  function resize(): void {
-    const { clientWidth: width, clientHeight: height } = viewport;
-    if (!width || !height) return;
-    // Scale completed pixels by an integer. Clip the few excess edge pixels
-    // when the viewport isn't an exact multiple of the low-resolution buffer.
-    const scale = Math.max(1, Math.round(Math.min(width, height) / renderShortEdge));
-    const renderWidth = Math.ceil(width / scale);
-    const renderHeight = Math.ceil(height / scale);
-    renderer.setSize(renderWidth, renderHeight, false);
-    canvas.style.width = `${renderWidth * scale}px`;
-    canvas.style.height = `${renderHeight * scale}px`;
-    canvas.style.left = `${Math.floor((width - renderWidth * scale) / 2)}px`;
-    canvas.style.top = `${Math.floor((height - renderHeight * scale) / 2)}px`;
-
-    worldUnitsPerPixel = (2 * cameraHalfShortEdge) / Math.min(renderWidth, renderHeight);
-    carAtlas.resize(worldUnitsPerPixel);
-    const halfX = (renderWidth * worldUnitsPerPixel) / 2;
-    const halfY = (renderHeight * worldUnitsPerPixel) / 2;
-    camera.left = -halfX;
-    camera.right = halfX;
-    camera.top = halfY;
-    camera.bottom = -halfY;
-    camera.updateProjectionMatrix();
+  const material = voxelMaterial();
+  for (const chunk of world.chunks) {
+    const mesh = new THREE.Mesh(voxelGeometry(chunk), material);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    scene.add(mesh);
   }
-  new ResizeObserver(resize).observe(viewport);
-  resize();
+
+  const geometries = new Map<number, THREE.BufferGeometry>();
+  const carGeometry = (color: number) => {
+    let geometry = geometries.get(color);
+    if (!geometry) {
+      geometry = voxelGeometry(taxiMesh(color));
+      geometries.set(color, geometry);
+    }
+    return geometry;
+  };
+  const ownXray = xrayMaterial(0xffd45a);
+  const otherXray = xrayMaterial(0xf4ead2);
 
   const held = new Set<string>();
   const touching = new Map<number, HTMLButtonElement>();
@@ -113,18 +113,55 @@ function start(status: HTMLElement): void {
   const playback = new CityPlayback();
   const portal = new URLSearchParams(location.search).get('_jam_o');
   const hosted = portal !== null && parent !== window;
+  const mapCollision = mapBlocked(cityMap.limit, [...cityMap.buildings, ...cityMap.props]);
+  let local: PredictedCar | null = null;
   let localId = -1;
   let lastSnapshot = -Infinity;
   let timed = false;
-  const target = new THREE.Vector3(-25, 0, 43);
-  if (!hosted) status.textContent = 'Для заезда откройте игру на витрине TOX';
+
+  function addCar(id: number, color: number, name: string | null): CarView {
+    const group = new THREE.Group();
+    const geometry = carGeometry(color);
+    const xray = new THREE.Mesh(geometry, color === ownColor ? ownXray : otherXray);
+    xray.renderOrder = 1;
+    const body = new THREE.Mesh(geometry, material);
+    body.renderOrder = 2;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    group.add(xray, body);
+    scene.add(group);
+    let tag: HTMLElement | null = null;
+    if (id !== localId) {
+      tag = document.createElement('div');
+      tag.className = 'tag';
+      tag.textContent = name || 'Водитель';
+      tags.appendChild(tag);
+    }
+    const view: CarView = {
+      group,
+      tag,
+      name,
+      snapshots: new CarSnapshots(),
+      pose: { x: 0, z: 0, heading: 0, speed: 0 },
+      y: 0,
+    };
+    cars.set(id, view);
+    return view;
+  }
 
   function drop(id: number, view: CarView): void {
-    view.tag.material.map?.dispose();
-    view.tag.material.dispose();
-    view.model.material.dispose();
-    scene.remove(view.model, view.tag);
+    scene.remove(view.group);
+    view.tag?.remove();
     cars.delete(id);
+    if (id === localId) local = null;
+  }
+
+  if (!hosted) {
+    // Outside the portal: a solo test drive, no server.
+    status.textContent = 'Тестовый заезд. Чтобы ездить вместе, откройте игру на витрине TOX';
+    localId = 0;
+    local = new PredictedCar({ x: -39, z: 45, heading: Math.PI / 2, speed: 0 });
+    addCar(localId, ownColor, null);
   }
 
   window.addEventListener('message', event => {
@@ -148,39 +185,47 @@ function start(status: HTMLElement): void {
     }
 
     for (const state of states) {
-      const { clientId: id, name, heading } = state;
-      const existing = cars.get(id);
-      if (existing) {
-        if (existing.state.name !== name) {
-          existing.tag.material.map?.dispose();
-          existing.tag.material.map = label(name || 'Водитель', '#f4e7cd', '#1b2829');
-        }
-        existing.state = state;
-        existing.snapshots.push(time, state);
-        continue;
+      const id = state.clientId;
+      const own = id === localId;
+      const view =
+        cars.get(id) ?? addCar(id, own ? ownColor : colors[id % colors.length], state.name);
+      if (view.tag && view.name !== state.name) {
+        view.name = state.name;
+        view.tag.textContent = state.name || 'Водитель';
       }
-
-      const color = id === localId ? 0xf6b840 : colors[id % colors.length];
-      const map = carAtlas.frame(color, carBearing(heading));
-      const model = new THREE.Sprite(voxelCarMaterial(map, camera.far - camera.near));
-      const tag = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: label(name || 'Водитель', '#f4e7cd', '#1b2829'),
-          transparent: true,
-        })
-      );
-      tag.scale.set(6, 1.5, 1);
-      tag.visible = id !== localId;
-      scene.add(model, tag);
-      const snapshots = new CarSnapshots();
-      snapshots.push(time, state);
-      cars.set(id, { model, color, tag, state, snapshots, pose: { ...state } });
+      if (own) {
+        if (local) local.reconcile(state);
+        else local = new PredictedCar(state);
+      } else {
+        view.snapshots.push(time, state as CityCar);
+      }
     }
   });
 
+  // Other cars, as the local car sees them: where they are drawn right now.
+  const blocked: Blocked = (x, z) => {
+    if (mapCollision(x, z)) return true;
+    for (const [id, { pose }] of cars) {
+      if (id !== localId && (x - pose.x) ** 2 + (z - pose.z) ** 2 < 4 * carRadius * carRadius)
+        return true;
+    }
+    return false;
+  };
+
+  const focus = new THREE.Vector3(-39, 0, 45);
+  const goal = new THREE.Vector3();
+  const lead = new THREE.Vector3();
+  const shadowFocus = new THREE.Vector3();
+  const point = new THREE.Vector3();
+  const screen = { x: 0, y: 0 };
   let lastSent = -Infinity;
   let previousKeys = 0;
+  let previousFrame = performance.now();
+  let framed = false;
+
   function draw(now: number): void {
+    const seconds = Math.min(0.1, Math.max(0, (now - previousFrame) / 1000));
+    previousFrame = now;
     let keys = 0;
     for (const code of held) keys |= keyboard.get(code) ?? 0;
     for (const button of touching.values()) keys |= Number(button.dataset.drive);
@@ -191,55 +236,97 @@ function start(status: HTMLElement): void {
     }
 
     const renderTime = playback.renderTime(now);
-    for (const { snapshots, pose } of cars.values()) snapshots.sample(renderTime, pose);
+    for (const [id, car] of cars) {
+      if (id === localId && local) {
+        local.advance(seconds, keys, blocked);
+        local.pose(car.pose);
+      } else {
+        car.snapshots.sample(renderTime, car.pose);
+      }
+      const ground = world.groundTop(car.pose.x, car.pose.z);
+      car.y += (ground - car.y) * Math.min(1, seconds * 18);
+    }
 
-    const local = cars.get(localId);
-    const online = now - lastSnapshot <= 1500;
-    if (local) target.set(local.pose.x, 0, local.pose.z);
+    const own = cars.get(localId);
+    const online = !hosted || now - lastSnapshot <= 1500;
     if (hosted) {
       const message =
-        online && local
+        online && own
           ? `Машин в городе · ${cars.size}`
           : online && cars.size >= 16
             ? 'Таксопарк заполнен. Ожидаем свободную машину…'
             : 'Подключаемся к городу…';
       if (status.textContent !== message) status.textContent = message;
     }
-    speed.value = String(online && local ? Math.round(Math.abs(local.pose.speed) * 3.6) : 0);
-    // Keep the static world on the same raster grid while the camera follows the car.
-    const depthPerPixel = worldUnitsPerPixel / groundProjection;
-    cameraFocus.set(
-      Math.round(target.x / worldUnitsPerPixel) * worldUnitsPerPixel,
-      0,
-      Math.round(target.z / depthPerPixel) * depthPerPixel
-    );
-    camera.position.set(cameraFocus.x, cameraHeight, cameraFocus.z + cameraDepth);
-    camera.lookAt(cameraFocus);
-    for (const { model, color, tag, pose } of cars.values()) {
-      const map = carAtlas.frame(color, carBearing(pose.heading));
-      if (model.material.map !== map) model.material.map = map;
-      const worldSize = map.image.width * worldUnitsPerPixel;
-      model.scale.set(worldSize, worldSize, 1);
-      model.position.set(
-        cameraFocus.x +
-          snapPixel((pose.x - cameraFocus.x) / worldUnitsPerPixel, canvas.width) *
-            worldUnitsPerPixel,
-        0,
-        cameraFocus.z +
-          snapPixel((pose.z - cameraFocus.z) / depthPerPixel, canvas.height) * depthPerPixel
-      );
-      tag.position.set(model.position.x, 2.4, model.position.z + 1.8);
+    speed.value = String(online && own ? Math.round(Math.abs(own.pose.speed) * 3.6) : 0);
+
+    // The camera is locked to the car's pixel-snapped position, so the car itself never
+    // shimmers against the screen (the world scrolls in whole pixels instead, as in a
+    // pixel-art game); only the lead ahead of the car eases.
+    if (own) {
+      const ahead = Math.min(0.45, 0.25 + Math.abs(own.pose.speed) / 120) * own.pose.speed;
+      goal.set(Math.sin(own.pose.heading) * ahead, 0, -Math.cos(own.pose.heading) * ahead);
+      if (!framed) lead.copy(goal);
+      framed = true;
+      lead.lerp(goal, 1 - Math.exp(-seconds * 4));
+      view.snap(focus.set(own.pose.x, own.y, own.pose.z)).add(lead);
+      const reach = cityMap.limit - 8;
+      focus.x = THREE.MathUtils.clamp(focus.x, -reach, reach);
+      focus.z = THREE.MathUtils.clamp(focus.z, -reach, reach);
     }
-    renderer.render(scene, camera);
+
+    for (const [id, car] of cars) {
+      car.group.position.set(car.pose.x, car.y, car.pose.z);
+      view.snap(car.group.position);
+      car.group.rotation.y = -car.pose.heading;
+      car.group.visible = id === localId || online;
+    }
+
+    // The shadow box follows the view, moved in whole shadow texels so shadows don't crawl.
+    const half = Math.ceil(view.viewSpan * 0.62 + 12);
+    if (half !== shadowHalf) {
+      shadowHalf = half;
+      Object.assign(sun.shadow.camera, {
+        left: -half,
+        right: half,
+        top: half,
+        bottom: -half,
+        near: 1,
+        far: 400,
+      });
+      sun.shadow.camera.updateProjectionMatrix();
+    }
+    const texel = (shadowHalf * 2) / shadowMapSize;
+    shadowFocus.copy(focus);
+    const a = shadowFocus.dot(sunRight) / texel;
+    const b = shadowFocus.dot(sunUp) / texel;
+    shadowFocus.addScaledVector(sunRight, (Math.round(a) - a) * texel);
+    shadowFocus.addScaledVector(sunUp, (Math.round(b) - b) * texel);
+    sun.target.position.copy(shadowFocus);
+    sun.position.copy(shadowFocus).addScaledVector(sunDirection, 150);
+    sun.target.updateMatrixWorld();
+
+    view.render(scene, focus);
+    for (const car of cars.values()) {
+      if (!car.tag) continue;
+      point.set(car.pose.x, car.y + 2.6, car.pose.z);
+      view.toScreen(point, screen);
+      car.tag.style.transform = `translate(${Math.round(screen.x)}px, ${Math.round(screen.y)}px)`;
+      car.tag.hidden = !car.group.visible;
+    }
     requestAnimationFrame(draw);
   }
   requestAnimationFrame(draw);
 }
 
 const status = document.querySelector<HTMLElement>('#status')!;
-try {
-  start(status);
-} catch (error) {
-  status.textContent = 'Не удалось запустить 3D-графику';
-  console.error(error);
-}
+status.textContent = 'Строим город…';
+// Let the page paint the message before the city is meshed.
+setTimeout(() => {
+  try {
+    start(status, buildCity());
+  } catch (error) {
+    status.textContent = 'Не удалось запустить 3D-графику';
+    console.error(error);
+  }
+}, 30);

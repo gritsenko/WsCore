@@ -1,0 +1,148 @@
+import type { Palette, VoxelMaterial } from '../voxel/Mesher';
+
+/** Material ids of the city's voxels. 0 is empty. */
+export enum M {
+  Asphalt = 1,
+  AsphaltPatch,
+  LineWhite,
+  LineYellow,
+  Curb,
+  Paving,
+  PavingDark,
+  Grass,
+  GrassDark,
+  GrassTuft,
+  Flower,
+  Dirt,
+  Concrete,
+  ConcreteDark,
+  BrickRed,
+  BrickDark,
+  Plaster,
+  PlasterDark,
+  Panel,
+  PanelDark,
+  Sheet,
+  SheetDark,
+  Glass,
+  GlassLit,
+  Frame,
+  Roof,
+  Parapet,
+  Metal,
+  MetalDark,
+  Rust,
+  StripeRed,
+  StripeWhite,
+  Door,
+  DoorDark,
+  SignYellow,
+  SignBlack,
+  Lamp,
+  Trunk,
+  Leaf,
+  LeafDark,
+  LeafLight,
+  ContainerRed,
+  ContainerBlue,
+  ContainerGreen,
+  ContainerOrange,
+  Barrier,
+  BarrierStripe,
+  Checker,
+  // Car parts. Body is filled in per car.
+  CarBody,
+  CarBodyDark,
+  CarGlass,
+  Tire,
+  Rim,
+  CarTrim,
+  Headlight,
+  Taillight,
+  TaxiSign,
+  CheckerBlack,
+  Count,
+}
+
+const linear = (channel: number) => {
+  const c = channel / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+};
+
+export function material(hex: number, jitter = 0.05, emissive = 0): VoxelMaterial {
+  return {
+    r: linear((hex >> 16) & 255),
+    g: linear((hex >> 8) & 255),
+    b: linear(hex & 255),
+    jitter,
+    emissive,
+  };
+}
+
+const colors: Partial<Record<M, VoxelMaterial>> = {
+  [M.Asphalt]: material(0x4a4d55, 0.07),
+  [M.AsphaltPatch]: material(0x3d4048, 0.07),
+  [M.LineWhite]: material(0xe6e1d2, 0.04),
+  [M.LineYellow]: material(0xe8b84a, 0.04),
+  [M.Curb]: material(0xb9b3a6, 0.05),
+  [M.Paving]: material(0x9c958a, 0.06),
+  [M.PavingDark]: material(0x8b8479, 0.06),
+  [M.Grass]: material(0x5d9a3c, 0.12),
+  [M.GrassDark]: material(0x4b8433, 0.12),
+  [M.GrassTuft]: material(0x77b048, 0.1),
+  [M.Flower]: material(0xf2d36b, 0.05),
+  [M.Dirt]: material(0x8a6a48, 0.1),
+  [M.Concrete]: material(0xa7a299, 0.06),
+  [M.ConcreteDark]: material(0x7f7b74, 0.06),
+  [M.BrickRed]: material(0xa4553e, 0.08),
+  [M.BrickDark]: material(0x84412f, 0.08),
+  [M.Plaster]: material(0xd8c7a4, 0.04),
+  [M.PlasterDark]: material(0xb8a582, 0.04),
+  [M.Panel]: material(0x9fb0b4, 0.04),
+  [M.PanelDark]: material(0x7d8f95, 0.04),
+  [M.Sheet]: material(0x6f8a8c, 0.03),
+  [M.SheetDark]: material(0x5a7375, 0.03),
+  [M.Glass]: material(0x37586e, 0.03),
+  [M.GlassLit]: material(0xffd37a, 0.03, 0.75),
+  [M.Frame]: material(0xe9e3d6, 0.02),
+  [M.Roof]: material(0x55585a, 0.08),
+  [M.Parapet]: material(0x8d8a84, 0.04),
+  [M.Metal]: material(0xa9b0b2, 0.04),
+  [M.MetalDark]: material(0x50575b, 0.04),
+  [M.Rust]: material(0x9a5a34, 0.1),
+  [M.StripeRed]: material(0xc8392f, 0.03),
+  [M.StripeWhite]: material(0xefece4, 0.03),
+  [M.Door]: material(0x8a9188, 0.02),
+  [M.DoorDark]: material(0x6c726b, 0.02),
+  [M.SignYellow]: material(0xf3bd2e, 0.02),
+  [M.SignBlack]: material(0x1d1e22, 0.02),
+  [M.Lamp]: material(0xfff0bf, 0, 1),
+  [M.Trunk]: material(0x6b4a30, 0.08),
+  [M.Leaf]: material(0x3f8a3a, 0.14),
+  [M.LeafDark]: material(0x2f6d33, 0.14),
+  [M.LeafLight]: material(0x62a845, 0.12),
+  [M.ContainerRed]: material(0xa83b2e, 0.04),
+  [M.ContainerBlue]: material(0x2f5f8f, 0.04),
+  [M.ContainerGreen]: material(0x3f7a52, 0.04),
+  [M.ContainerOrange]: material(0xd27a2c, 0.04),
+  [M.Barrier]: material(0xc9c3b6, 0.04),
+  [M.BarrierStripe]: material(0xc8392f, 0.03),
+  [M.Checker]: material(0xf1ede4, 0.02),
+  [M.CarGlass]: material(0x283c4c, 0.02),
+  [M.Tire]: material(0x1d1d20, 0.03),
+  [M.Rim]: material(0x9aa0a6, 0.02),
+  [M.CarTrim]: material(0x3a3c40, 0.02),
+  [M.Headlight]: material(0xfff3c8, 0, 0.9),
+  [M.Taillight]: material(0xe8322b, 0, 0.7),
+  [M.TaxiSign]: material(0xfff0b0, 0, 0.6),
+  [M.CheckerBlack]: material(0x1f2024, 0.02),
+};
+
+export function cityPalette(body = 0xf2b632): Palette {
+  const palette: (VoxelMaterial | undefined)[] = new Array(M.Count);
+  for (const [id, value] of Object.entries(colors)) palette[Number(id)] = value;
+  palette[M.CarBody] = material(body, 0.02);
+  const dark = (shift: number) => Math.round(((body >> shift) & 255) * 0.72) << shift;
+  palette[M.CarBodyDark] = material(dark(16) | dark(8) | dark(0), 0.02);
+  return palette;
+}
