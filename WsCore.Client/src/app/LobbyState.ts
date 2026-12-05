@@ -31,6 +31,7 @@ import { CommunicationMode } from '../network/rooms/CommunicationMode';
 import UpdateChecker from '../utils/UpdateChecker';
 import PortalUI, { PortalCard } from '../portal/PortalUI';
 import GameHost from '../portal/GameHost';
+import { citySlug } from '../city/CityBridge';
 import { newSessionId } from '../portal/PlaySession';
 import { LeaderboardError } from '../portal/JamBridge';
 import {
@@ -311,6 +312,9 @@ export default class LobbyState {
         this.updateChannelControls(); // a channel may have been renamed, closed or deleted
       }),
       this.client.on('roomJoined', roomId => this.handleRoomJoined(roomId)),
+      this.client.on('citySnapshot', (gameId, state) => {
+        if (this.host?.game.id === gameId) this.host.updateCity(state);
+      }),
       this.client.on('roomJoinFailed', (roomId, error) => this.handleJoinFailed(roomId, error)),
       this.client.on('playerName', (id, name) => this.handlePlayerName(id, name)),
       this.client.on('roomUsers', (msg: RoomUsersUpdateEvent) => this.handleRoomUsersUpdate(msg)),
@@ -1329,6 +1333,10 @@ export default class LobbyState {
         if (latest?.playUrl) this.startGame(latest);
       },
       onToggleChat: () => this.ui.togglePlayingChat(),
+      cityInput:
+        game.slug === citySlug
+          ? keys => this.client.sendCityDriveRequest(game.id, keys)
+          : undefined,
       play: this.playReporter(game),
       leaderboard: (op, board, args) => this.leaderboardCall(game, op, board, args),
     });

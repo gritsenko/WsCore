@@ -88,6 +88,7 @@ export type ClientEvents<T extends IPlayer = IPlayer> = {
   games: () => void;
   /** A leaderboard of a game whose room we are in changed (a better score, settings, a reset). */
   leaderboardChanged: (gameId: string, board: string) => void;
+  citySnapshot: (gameId: string, state: import('../city/CityBridge').CityState) => void;
   /** The server answered an API-token request (our tokens, a new one once, or a refusal). */
   apiTokens: (result: ApiTokensResult) => void;
   /** We are in voice in `roomId`: call `peers` (client ids already there) with these ICE servers. */

@@ -1,6 +1,7 @@
 import JamBridge, { type AdShow, type JamBridgeHooks } from './JamBridge';
 import type { PortalGame } from '../network/ClientEvents';
 import PlaySession, { type PlayEvent } from './PlaySession';
+import { cityBridgeSource, type CityState } from '../city/CityBridge';
 
 /** A held loading screen is dropped after this anyway (a build that died while loading). */
 const SPLASH_MAX_HOLD_MS = 3 * 60 * 1000;
@@ -36,6 +37,7 @@ export interface GameHostOptions {
   /** Leaderboards / events backends (later stages); absent = not available. */
   leaderboard?: JamBridgeHooks['leaderboard'];
   event?: JamBridgeHooks['event'];
+  cityInput?: (keys: number) => void;
   /** "Leave" was pressed. */
   onLeave(): void;
   /** "New version" was pressed: restart with the latest build. */
@@ -70,8 +72,12 @@ export default class GameHost {
   private session: PlaySession | null = null;
   private notice: HTMLDivElement | null = null;
   private readonly frameWrap: HTMLDivElement;
+  private lastCityInput = -Infinity;
 
-  constructor(game: PortalGame, options: GameHostOptions) {
+  constructor(
+    game: PortalGame,
+    private readonly options: GameHostOptions
+  ) {
     this.game = game;
     this.frameOrigin = new URL(game.playUrl).origin;
 
@@ -212,6 +218,11 @@ export default class GameHost {
     this.updateButton.hidden = !available;
   }
 
+  updateCity(state: CityState): void {
+    if (!this.options.cityInput) return;
+    this.frame.contentWindow?.postMessage({ source: cityBridgeSource, state }, this.frameOrigin);
+  }
+
   destroy(): void {
     this.session?.stop();
     document.removeEventListener('visibilitychange', this.onVisibility);
@@ -228,6 +239,15 @@ export default class GameHost {
 
   private readonly onMessage = (e: MessageEvent): void => {
     if (!isFromFrame(e, this.frame.contentWindow, this.frameOrigin)) return;
+    if (e.data?.source === cityBridgeSource) {
+      const { keys } = e.data;
+      const now = performance.now();
+      if (Number.isInteger(keys) && keys >= 0 && keys <= 31 && now - this.lastCityInput >= 25) {
+        this.lastCityInput = now;
+        this.options.cityInput?.(keys);
+      }
+      return;
+    }
     this.bridge.receive(e.data);
   };
 
@@ -245,6 +265,7 @@ export default class GameHost {
   // ---- loading screen -------------------------------------------------------------------
 
   private readonly onFrameLoad = (): void => {
+    if (this.options.cityInput && document.activeElement === document.body) this.frame.focus();
     // The page's own load: fade unless the game asked to hold it (Jam.gameLoading()).
     if (!this.splashHeld) this.later(() => this.hideSplash(), SPLASH_AFTER_LOAD_MS);
   };

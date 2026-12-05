@@ -21,6 +21,7 @@ public class GameServer : GameServerBase<GameModel>
     private readonly ChannelPermissions _channels;
     private readonly GameCatalog _games;
     private readonly GameAnalytics _analytics;
+    private readonly CityDriving _city;
 
     private readonly int _snapshotSendEveryTicks;
     private int _ticksSinceSnapshot;
@@ -41,6 +42,7 @@ public class GameServer : GameServerBase<GameModel>
         VoiceService voice,
         GameCatalog games,
         GameAnalytics analytics,
+        CityDriving city,
         LeaderboardRequests leaderboards, // built now: it relays board changes to the games' rooms
         GameServerOptions options,
         ILogger<GameServer> logger) : base(gameModel, messenger, connectionManager, serverLogicProvider, options, logger)
@@ -51,6 +53,7 @@ public class GameServer : GameServerBase<GameModel>
         _channels = channels;
         _games = games;
         _analytics = analytics;
+        _city = city;
         _heartbeatIntervalTicks = (long)(options.HeartbeatIntervalSeconds * Stopwatch.Frequency);
         _lastHeartbeat = Stopwatch.GetTimestamp();
 
@@ -130,6 +133,7 @@ public class GameServer : GameServerBase<GameModel>
         _sessions.DeliverCompleted(); // finished password hashing (claim / login)
         _sessions.FlushPresence();
         _analytics.Tick(); // silent play sessions end; play counts reach the cards
+        _city.Tick();
 
         // Nobody in a spatial room (e.g. everyone is in the lobby): skip building and
         // serializing a snapshot no one would receive.

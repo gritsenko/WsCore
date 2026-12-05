@@ -19,18 +19,16 @@
 	     origin at /jam-sdk.js. Update by copying the file over. -->
 	<ItemGroup>
 		<EmbeddedResource Include="Games/jam-sdk.js" LogicalName="jam-sdk.js" />
+		<EmbeddedResource Include="Games/City/District.json" LogicalName="city-district.json" />
 		<!-- The agent's handbook (the docs tool). -->
 		<EmbeddedResource Include="Games/Docs/*.md" LogicalName="docs/%(Filename).md" />
 		<Content Remove="Games/jam-sdk.js" />
 		<None Remove="Games/jam-sdk.js" />
 	</ItemGroup>
 
-	<!-- output memorypack TypeScript code to directory -->
-	<!--<ItemGroup>
+	<!-- Pass -p:MemoryPackGenerator_TypeScriptOutputDirectory=<path> to regenerate clients. -->
+	<ItemGroup Condition="'$(MemoryPackGenerator_TypeScriptOutputDirectory)' != ''">
 		<CompilerVisibleProperty Include="MemoryPackGenerator_TypeScriptOutputDirectory" />
 	</ItemGroup>
-	<PropertyGroup>
-		<MemoryPackGenerator_TypeScriptOutputDirectory>$(MSBuildProjectDirectory)\..\..\WsCore.Client\src\network\protocol</MemoryPackGenerator_TypeScriptOutputDirectory>
-	</PropertyGroup>-->
 
 </Project>

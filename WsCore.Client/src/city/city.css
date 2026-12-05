@@ -1,0 +1,118 @@
+:root {
+  color-scheme: dark;
+  font-family: 'Courier New', monospace;
+  color: #f2e7cb;
+  background: #121b1c;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+}
+
+main,
+#viewport {
+  position: absolute;
+  inset: 0;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.district,
+.speed,
+.keyboard {
+  position: absolute;
+  margin: 0;
+  padding: 0.65rem 0.85rem;
+  background: #141d1ded;
+  border: 1px solid #827350;
+  pointer-events: none;
+}
+
+.district {
+  top: 0.85rem;
+  left: 0.85rem;
+  border-left: 3px solid #efb653;
+}
+
+.district h1 {
+  margin: 0;
+  font-size: 1rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.district p {
+  margin: 0.3rem 0 0;
+  color: #b7bfad;
+  font-size: 0.78rem;
+}
+
+.speed {
+  top: 0.85rem;
+  right: 0.85rem;
+  text-align: right;
+  min-width: 3.8rem;
+}
+
+.speed output {
+  display: block;
+  color: #efb653;
+  font-size: 1.65rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.speed span,
+.keyboard {
+  font-size: 0.75rem;
+}
+
+.keyboard {
+  bottom: 0.85rem;
+  left: 0.85rem;
+}
+
+.touch {
+  display: none;
+}
+
+@media (any-pointer: coarse) {
+  .keyboard {
+    display: none;
+  }
+
+  .touch {
+    position: absolute;
+    inset: auto 0.55rem 0.55rem;
+    display: flex;
+    justify-content: space-between;
+    gap: 0.3rem;
+    pointer-events: none;
+  }
+
+  .touch div {
+    display: flex;
+    gap: 0.25rem;
+  }
+
+  .touch button {
+    width: clamp(2.4rem, 11vw, 3.3rem);
+    height: 3.2rem;
+    border: 1px solid #827350;
+    background: #141d1ded;
+    color: #f2e7cb;
+    font: bold 1.1rem monospace;
+    pointer-events: auto;
+    touch-action: none;
+  }
+
+  .touch button[data-held] {
+    background: #efb653;
+    color: #141d1d;
+  }
+}

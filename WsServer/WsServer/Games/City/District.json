@@ -1,0 +1,13 @@
+{
+  "limit": 63,
+  "roadCenters": [-48, 0, 48],
+  "roadWidth": 12,
+  "buildings": [
+    { "x": -26, "z": -25, "width": 28, "depth": 25, "height": 13, "kind": "works" },
+    { "x": 20, "z": -29, "width": 20, "depth": 20, "height": 19, "kind": "tower" },
+    { "x": 34, "z": -15, "width": 11, "depth": 12, "height": 8, "kind": "works" },
+    { "x": -29, "z": 20, "width": 20, "depth": 22, "height": 11, "kind": "works" },
+    { "x": -16, "z": 34, "width": 17, "depth": 10, "height": 6, "kind": "garage" },
+    { "x": 25, "z": 25, "width": 25, "depth": 24, "height": 16, "kind": "tower" }
+  ]
+}

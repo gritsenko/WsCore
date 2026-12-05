@@ -44,6 +44,7 @@ import type { GameCatalogEvent } from './protocol/GameCatalogEvent';
 import type { ApiTokensEvent } from './protocol/ApiTokensEvent';
 import type { LeaderboardResultEvent } from './protocol/LeaderboardResultEvent';
 import type { LeaderboardChangedEvent } from './protocol/LeaderboardChangedEvent';
+import type { CitySnapshotEvent } from './protocol/CitySnapshotEvent';
 import {
   ChannelAdmin,
   ChannelPermissions,
@@ -469,6 +470,13 @@ export default class WsClient<T extends IPlayer = IPlayer> extends WsConnection<
 
   override onLeaderboardChangedEvent(msg: LeaderboardChangedEvent): void {
     this.emitter.emit('leaderboardChanged', msg.gameId ?? '', msg.board ?? '');
+  }
+
+  override onCitySnapshotEvent(msg: CitySnapshotEvent): void {
+    this.emitter.emit('citySnapshot', msg.gameId ?? '', {
+      clientId: this.clientId,
+      cars: msg.cars?.filter(car => car !== null) ?? [],
+    });
   }
 
   /** No identity at all: no key, no login under way (browsing the games portal unnamed). */

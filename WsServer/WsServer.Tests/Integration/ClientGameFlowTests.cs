@@ -9,6 +9,8 @@ using Game.ServerLogic.Chat.Events;
 using Game.ServerLogic.Connection.Events;
 using Game.ServerLogic.Chat.Requests;
 using Game.ServerLogic.GameState.Events;
+using Game.ServerLogic.Games.Events;
+using Game.ServerLogic.Games.Requests;
 using Game.ServerLogic.Player.Events;
 using Game.ServerLogic.Rooms.Events;
 using Game.ServerLogic.Rooms.Requests;
@@ -157,6 +159,42 @@ public class ClientGameFlowTests(EmbeddedServerFixture fixture) : IClassFixture<
         await SendRequest(b.Socket, new ChatMessageRequest { Message = "lobby-2" }, cts.Token);
         await a.WaitFor<ChatMessageEvent>(cts.Token, e => e.Message == "lobby-2" && e.ClientId == initB.ClientId);
         await b.WaitFor<ChatMessageEvent>(cts.Token, e => e.Message == "lobby-2");
+    }
+
+    [Fact]
+    public async Task CityDriversShareStateOnlyInTheCatalogRoom()
+    {
+        var game = await fixture.CreateCityGameAsync();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = cts.Token;
+        await using var a = await Collector.Connect(fixture, ct);
+        await using var b = await Collector.Connect(fixture, ct);
+        await using var outsider = await Collector.Connect(fixture, ct);
+        var aId = (await a.WaitFor<InitPlayerEvent>(ct)).ClientId;
+        var bId = (await b.WaitFor<InitPlayerEvent>(ct)).ClientId;
+        var outsiderId = (await outsider.WaitFor<InitPlayerEvent>(ct)).ClientId;
+        foreach (var driver in new[] { a, b })
+        {
+            await SendRequest(driver.Socket, new JoinRoomRequest(game.RoomId), ct);
+            await driver.WaitFor<JoinRoomResultEvent>(ct, e => e.RoomId == game.RoomId && e.Success);
+            await SendRequest(driver.Socket, new CityDriveRequest { GameId = game.Id }, ct);
+        }
+        var ready = await b.WaitFor<CitySnapshotEvent>(ct, e => e.Cars.Count == 2);
+        var startX = ready.Cars.Single(car => car.ClientId == bId).X;
+        await SendRequest(outsider.Socket, new CityDriveRequest { GameId = game.Id, Keys = 1 }, ct);
+        await SendRequest(b.Socket, new CityDriveRequest { GameId = game.Id, Keys = 1 }, ct);
+        var moving = await a.WaitFor<CitySnapshotEvent>(
+            ct, e => e.Cars.Any(car => car.ClientId == bId && car.X > startX && car.Speed > 0));
+        Assert.Equal(game.Id, moving.GameId);
+        Assert.Equal(2, moving.Cars.Count);
+        Assert.DoesNotContain(moving.Cars, car => car.ClientId == outsiderId);
+        Assert.Empty(outsider.All<CitySnapshotEvent>());
+
+        a.Clear();
+        await SendRequest(b.Socket, new JoinRoomRequest("lobby"), ct);
+        var afterLeaving = await a.WaitFor<CitySnapshotEvent>(ct,
+            e => e.Cars.Count == 1 && e.Cars[0].ClientId == aId);
+        Assert.Equal(game.Id, afterLeaving.GameId);
     }
 
     private static async Task<ServerInfoDto> GetInfo(HttpClient http)

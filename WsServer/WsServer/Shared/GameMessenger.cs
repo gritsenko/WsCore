@@ -84,6 +84,16 @@ public class GameMessenger : IGameMessenger
         return false;
     }
 
+    public void BroadcastRoomSnapshot<TEventMessage>(string roomId, TEventMessage @event)
+        where TEventMessage : IServerEvent
+    {
+        if (_roomManager?.GetRoom(roomId) is not { } room)
+            return;
+        var segment = _messageSerializer.Serialize(@event);
+        foreach (var id in room.GetClientIds())
+            _connectionManager.GetConnectionById(id)?.SendLatest(segment);
+    }
+
     /// <summary>
     /// Reliable send to every client in a spatial room (the game world's audience), except
     /// <paramref name="exceptClientId"/> (0 = nobody; client ids start at 1). Serialized

@@ -1,0 +1,173 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Game.ServerLogic.Games.Events;
+using WsServer.Abstract;
+using WsServer.Rooms;
+
+namespace WsServer.Games;
+
+/// <summary>Authoritative driving simulation for the portal's Voxel City room. Tick thread only.</summary>
+public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMessenger messenger, GameServerOptions options)
+{
+    public const string Slug = "voxel-city";
+    private const float CarRadius = 1.65f;
+    private const int Capacity = 16;
+    private const int InputMask = 31;
+    private static readonly District Map = LoadDistrict();
+    private readonly Dictionary<uint, Driver> _drivers = new();
+    private readonly float _step = Math.Clamp(options.TickIntervalMs / 1000f, 0.001f, 0.05f);
+    private string? _gameId;
+    private float _snapshotTime;
+
+    public void Drive(uint clientId, string? gameId, byte keys)
+    {
+        if (gameId is null || keys > InputMask ||
+            catalog.Find(gameId) is not { Current: not null } game || game.Id != gameId || game.Game.Slug != Slug ||
+            rooms.GetClientRoom(clientId)?.Id != game.RoomId)
+            return;
+
+        if (_gameId != gameId)
+        {
+            _drivers.Clear();
+            _gameId = gameId;
+            _snapshotTime = 0;
+        }
+
+        if (!_drivers.TryGetValue(clientId, out var driver))
+        {
+            if (_drivers.Count >= Capacity || Spawn() is not { } spawned)
+                return;
+            driver = spawned;
+            _drivers.Add(clientId, driver);
+        }
+
+        driver.Keys = keys;
+        driver.LastInput = Stopwatch.GetTimestamp();
+    }
+
+    public void Tick()
+    {
+        if (_drivers.Count == 0 || _gameId is null)
+            return;
+        var game = catalog.Find(_gameId);
+        if (game is null || game.Game.Slug != Slug || rooms.GetRoom(game.RoomId) is not { } room)
+        {
+            _drivers.Clear();
+            _gameId = null;
+            return;
+        }
+
+        foreach (var (id, driver) in _drivers)
+        {
+            if (!room.Clients.ContainsKey(id))
+                _drivers.Remove(id);
+            else
+                Step(driver);
+        }
+
+        _snapshotTime += _step;
+        const float interval = 0.1f;
+        if (_snapshotTime < interval)
+            return;
+        _snapshotTime %= interval;
+        if (_drivers.Count == 0)
+            return;
+
+        var snapshot = new CitySnapshotEvent { GameId = game.Id };
+        foreach (var (id, driver) in _drivers)
+        {
+            snapshot.Cars.Add(new CityCarState
+            {
+                ClientId = id,
+                Name = room.GetClient(id)?.Name ?? string.Empty,
+                X = driver.X,
+                Z = driver.Z,
+                Heading = driver.Heading,
+                Speed = driver.Speed
+            });
+        }
+        messenger.BroadcastRoomSnapshot(room.Id, snapshot);
+    }
+
+    private Driver? Spawn()
+    {
+        for (var bay = 0; bay < Capacity; bay++)
+        {
+            var x = -39 + bay % 8 * 5;
+            var z = 45 + bay / 8 * 5;
+            if (!Blocked(x, z, null))
+                return new Driver { X = x, Z = z, Heading = MathF.PI / 2 };
+        }
+        return null;
+    }
+
+    private void Step(Driver car)
+    {
+        var keys = Stopwatch.GetElapsedTime(car.LastInput).TotalSeconds <= 0.4 ? car.Keys : 0;
+        var throttle = (keys & 1) - ((keys >> 1) & 1);
+        var steer = ((keys >> 2) & 1) - ((keys >> 3) & 1);
+        var handbrake = (keys & 16) != 0;
+        var target = throttle > 0 ? 31f : throttle < 0 ? -12f : 0f;
+        var acceleration = throttle == 0 ? 8f : 23f;
+        if (handbrake)
+        {
+            target = 0;
+            acceleration = 31;
+        }
+        car.Speed += Math.Clamp(target - car.Speed, -acceleration * _step, acceleration * _step);
+        var grip = Math.Clamp(MathF.Abs(car.Speed) / 5, throttle == 0 ? 0 : 0.3f, 1);
+        var turn = handbrake ? 3.2f : 2.15f;
+        car.Heading = MathF.IEEERemainder(
+            car.Heading + steer * turn * grip * MathF.Sign(car.Speed) * _step, MathF.Tau);
+        var travel = car.Speed * _step;
+        var x = car.X + MathF.Sin(car.Heading) * travel;
+        var z = car.Z - MathF.Cos(car.Heading) * travel;
+        if (!Blocked(x, z, car))
+        {
+            car.X = x;
+            car.Z = z;
+        }
+        else
+        {
+            car.Speed = 0;
+        }
+    }
+
+    private bool Blocked(float x, float z, Driver? self)
+    {
+        if (MathF.Abs(x) + CarRadius > Map.Limit || MathF.Abs(z) + CarRadius > Map.Limit)
+            return true;
+        foreach (var building in Map.Buildings)
+        {
+            var dx = MathF.Max(0, MathF.Abs(x - building.X) - building.Width / 2);
+            var dz = MathF.Max(0, MathF.Abs(z - building.Z) - building.Depth / 2);
+            if (dx * dx + dz * dz < CarRadius * CarRadius)
+                return true;
+        }
+        foreach (var other in _drivers.Values)
+        {
+            if (other == self)
+                continue;
+            var dx = x - other.X;
+            var dz = z - other.Z;
+            if (dx * dx + dz * dz < 4 * CarRadius * CarRadius)
+                return true;
+        }
+        return false;
+    }
+
+    private static District LoadDistrict()
+    {
+        using var stream = typeof(CityDriving).Assembly.GetManifestResourceStream("city-district.json")!;
+        return JsonSerializer.Deserialize<District>(stream, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+    }
+
+    private sealed record District(float Limit, Building[] Buildings);
+    private sealed record Building(float X, float Z, float Width, float Depth);
+    private sealed class Driver
+    {
+        public float X, Z, Heading, Speed;
+        public byte Keys;
+        public long LastInput;
+    }
+}

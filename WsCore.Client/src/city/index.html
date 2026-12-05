@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Воксельный город</title>
+  </head>
+  <body>
+    <main>
+      <div id="viewport" aria-label="Игровое поле"></div>
+      <header class="district">
+        <h1>Промзона</h1>
+        <p id="status" role="status">Подключаемся к городу…</p>
+      </header>
+      <div class="speed"><output id="speed">0</output><span>км/ч</span></div>
+      <p class="keyboard">WASD / стрелки — езда · пробел — ручник</p>
+      <div class="touch" aria-label="Управление машиной">
+        <div>
+          <button data-drive="8" aria-label="Налево">←</button>
+          <button data-drive="4" aria-label="Направо">→</button>
+        </div>
+        <div>
+          <button data-drive="16" aria-label="Ручник">■</button>
+          <button data-drive="2" aria-label="Назад">↓</button>
+          <button data-drive="1" aria-label="Вперёд">↑</button>
+        </div>
+      </div>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

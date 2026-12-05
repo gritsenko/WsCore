@@ -33,6 +33,7 @@ export enum ServerEventType {
   ApiTokensEvent = 151,
   LeaderboardResultEvent = 152,
   LeaderboardChangedEvent = 153,
+  CitySnapshotEvent = 160,
   RoomListEvent = 250,
   RoomUsersUpdateEvent = 251,
   JoinRoomResultEvent = 252,
@@ -78,6 +79,7 @@ export enum ClientMessageType {
   GameViewRequest = 153,
   GamePlayBeatRequest = 154,
   GamePlayEventsRequest = 155,
+  CityDriveRequest = 160,
   LeaderboardRequest = 156,
   LeaderboardConfigRequest = 157,
   SetLeaderboardHiddenRequest = 158,
@@ -159,6 +161,8 @@ import { ListApiTokensRequest } from './protocol/ListApiTokensRequest';
 import { GameViewRequest } from './protocol/GameViewRequest';
 import { GamePlayBeatRequest } from './protocol/GamePlayBeatRequest';
 import { GamePlayEventsRequest } from './protocol/GamePlayEventsRequest';
+import { CityDriveRequest } from './protocol/CityDriveRequest';
+import { CitySnapshotEvent } from './protocol/CitySnapshotEvent';
 import { GamePlayEventData } from './protocol/GamePlayEventData';
 import { LeaderboardResultEvent } from './protocol/LeaderboardResultEvent';
 import { LeaderboardChangedEvent } from './protocol/LeaderboardChangedEvent';
@@ -207,6 +211,7 @@ export interface ServerEventHandlers {
   onApiTokensEvent(msg: ApiTokensEvent): void;
   onLeaderboardResultEvent(msg: LeaderboardResultEvent): void;
   onLeaderboardChangedEvent(msg: LeaderboardChangedEvent): void;
+  onCitySnapshotEvent(msg: CitySnapshotEvent): void;
   onRoomListEvent(msg: RoomListEvent): void;
   onRoomUsersUpdateEvent(msg: RoomUsersUpdateEvent): void;
   onJoinRoomResultEvent(msg: JoinRoomResultEvent): void;
@@ -313,6 +318,7 @@ export const SERVER_EVENT_ROUTES: { readonly [K in ServerEventType]: ServerEvent
   [ServerEventType.LeaderboardChangedEvent]: route(LeaderboardChangedEvent, (h, m) =>
     h.onLeaderboardChangedEvent(m)
   ),
+  [ServerEventType.CitySnapshotEvent]: route(CitySnapshotEvent, (h, m) => h.onCitySnapshotEvent(m)),
   [ServerEventType.RoomListEvent]: route(RoomListEvent, (h, m) => h.onRoomListEvent(m)),
   [ServerEventType.RoomUsersUpdateEvent]: route(RoomUsersUpdateEvent, (h, m) =>
     h.onRoomUsersUpdateEvent(m)
@@ -411,6 +417,7 @@ export default class WsConnection<T extends IPlayer = IPlayer> implements Server
   onApiTokensEvent(_msg: ApiTokensEvent): void {}
   onLeaderboardResultEvent(_msg: LeaderboardResultEvent): void {}
   onLeaderboardChangedEvent(_msg: LeaderboardChangedEvent): void {}
+  onCitySnapshotEvent(_msg: CitySnapshotEvent): void {}
   onRoomListEvent(_msg: RoomListEvent): void {}
   onRoomUsersUpdateEvent(_msg: RoomUsersUpdateEvent): void {}
   onJoinRoomResultEvent(_msg: JoinRoomResultEvent): void {}
@@ -863,6 +870,13 @@ export default class WsConnection<T extends IPlayer = IPlayer> implements Server
     const request = new GamePlayBeatRequest();
     Object.assign(request, beat);
     this.sendMessage(ClientMessageType.GamePlayBeatRequest, GamePlayBeatRequest.serialize(request));
+  }
+
+  sendCityDriveRequest(gameId: string, keys: number): void {
+    const request = new CityDriveRequest();
+    request.gameId = gameId;
+    request.keys = keys;
+    this.sendMessage(ClientMessageType.CityDriveRequest, CityDriveRequest.serialize(request));
   }
 
   sendGamePlayEventsRequest(
