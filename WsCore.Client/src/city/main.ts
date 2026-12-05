@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { cityBridgeSource, DriveKey, type CityCar, type CityState } from './CityBridge';
 import { CarSnapshots, CityPlayback, type CarPose } from './CityPlayback';
-import { buildDistrict, carModel, label } from './DistrictView';
+import { carBearing, snapPixel } from './CarVoxels';
+import { CarAtlas, voxelCarMaterial } from './CarView';
+import { buildDistrict, label } from './DistrictView';
 import './city.css';
 
 const keyboard = new Map([
@@ -20,10 +22,12 @@ const renderShortEdge = 180;
 const cameraHalfShortEdge = 13;
 const cameraHeight = 62;
 const cameraDepth = 24;
-const groundProjection = cameraHeight / Math.hypot(cameraHeight, cameraDepth);
+const cameraDistance = Math.hypot(cameraHeight, cameraDepth);
+const groundProjection = cameraHeight / cameraDistance;
 
 interface CarView {
-  model: THREE.Group;
+  model: THREE.Sprite;
+  color: number;
   tag: THREE.Sprite;
   state: CityCar;
   snapshots: CarSnapshots;
@@ -48,6 +52,7 @@ function start(status: HTMLElement): void {
 
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
   const cameraFocus = new THREE.Vector3();
+  const carAtlas = new CarAtlas(groundProjection, cameraDepth / cameraDistance);
   let worldUnitsPerPixel = 1;
   function resize(): void {
     const { clientWidth: width, clientHeight: height } = viewport;
@@ -64,6 +69,7 @@ function start(status: HTMLElement): void {
     canvas.style.top = `${Math.floor((height - renderHeight * scale) / 2)}px`;
 
     worldUnitsPerPixel = (2 * cameraHalfShortEdge) / Math.min(renderWidth, renderHeight);
+    carAtlas.resize(worldUnitsPerPixel);
     const halfX = (renderWidth * worldUnitsPerPixel) / 2;
     const halfY = (renderHeight * worldUnitsPerPixel) / 2;
     camera.left = -halfX;
@@ -116,10 +122,8 @@ function start(status: HTMLElement): void {
   function drop(id: number, view: CarView): void {
     view.tag.material.map?.dispose();
     view.tag.material.dispose();
-    for (const part of view.model.children) {
-      if (part instanceof THREE.InstancedMesh) part.dispose();
-    }
-    scene.remove(view.model);
+    view.model.material.dispose();
+    scene.remove(view.model, view.tag);
     cars.delete(id);
   }
 
@@ -144,7 +148,7 @@ function start(status: HTMLElement): void {
     }
 
     for (const state of states) {
-      const { clientId: id, name, x, z, heading } = state;
+      const { clientId: id, name, heading } = state;
       const existing = cars.get(id);
       if (existing) {
         if (existing.state.name !== name) {
@@ -156,23 +160,21 @@ function start(status: HTMLElement): void {
         continue;
       }
 
-      const model = carModel(id === localId ? 0xf6b840 : colors[id % colors.length]);
-      model.position.set(x, 0, z);
-      model.rotation.y = -heading;
+      const color = id === localId ? 0xf6b840 : colors[id % colors.length];
+      const map = carAtlas.frame(color, carBearing(heading));
+      const model = new THREE.Sprite(voxelCarMaterial(map, camera.far - camera.near));
       const tag = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: label(name || 'Водитель', '#f4e7cd', '#1b2829'),
           transparent: true,
         })
       );
-      tag.position.set(0, 1, 2.45);
       tag.scale.set(6, 1.5, 1);
       tag.visible = id !== localId;
-      model.add(tag);
-      scene.add(model);
+      scene.add(model, tag);
       const snapshots = new CarSnapshots();
       snapshots.push(time, state);
-      cars.set(id, { model, tag, state, snapshots, pose: { ...state } });
+      cars.set(id, { model, color, tag, state, snapshots, pose: { ...state } });
     }
   });
 
@@ -189,15 +191,11 @@ function start(status: HTMLElement): void {
     }
 
     const renderTime = playback.renderTime(now);
-    for (const { model, snapshots, pose } of cars.values()) {
-      snapshots.sample(renderTime, pose);
-      model.position.set(pose.x, 0, pose.z);
-      model.rotation.y = -pose.heading;
-    }
+    for (const { snapshots, pose } of cars.values()) snapshots.sample(renderTime, pose);
 
     const local = cars.get(localId);
     const online = now - lastSnapshot <= 1500;
-    if (local) target.copy(local.model.position);
+    if (local) target.set(local.pose.x, 0, local.pose.z);
     if (hosted) {
       const message =
         online && local
@@ -217,6 +215,21 @@ function start(status: HTMLElement): void {
     );
     camera.position.set(cameraFocus.x, cameraHeight, cameraFocus.z + cameraDepth);
     camera.lookAt(cameraFocus);
+    for (const { model, color, tag, pose } of cars.values()) {
+      const map = carAtlas.frame(color, carBearing(pose.heading));
+      if (model.material.map !== map) model.material.map = map;
+      const worldSize = map.image.width * worldUnitsPerPixel;
+      model.scale.set(worldSize, worldSize, 1);
+      model.position.set(
+        cameraFocus.x +
+          snapPixel((pose.x - cameraFocus.x) / worldUnitsPerPixel, canvas.width) *
+            worldUnitsPerPixel,
+        0,
+        cameraFocus.z +
+          snapPixel((pose.z - cameraFocus.z) / depthPerPixel, canvas.height) * depthPerPixel
+      );
+      tag.position.set(model.position.x, 2.4, model.position.z + 1.8);
+    }
     renderer.render(scene, camera);
     requestAnimationFrame(draw);
   }

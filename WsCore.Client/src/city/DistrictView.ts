@@ -132,33 +132,3 @@ export function buildDistrict(scene: THREE.Scene): void {
     blocks(lit, new THREE.MeshBasicMaterial())
   );
 }
-
-export function carModel(color: number): THREE.Group {
-  const car = new THREE.Group();
-  car.add(
-    blocks(
-      [
-        [0, 0.035, 0, 1.95, 0.04, 3.3, 0x171f20],
-        [0, 0.43, 0, 1.65, 0.6, 2.9, color],
-        [0, 0.9, 0.1, 1.3, 0.47, 1.41, 0x354752],
-        [0, 1.17, 0.16, 1.15, 0.13, 1.05, color],
-        [0, 1.31, 0.08, 0.45, 0.17, 0.34, 0xe7d3a6],
-        ...[-0.82, 0.82].flatMap(x =>
-          [-0.88, 0.91].map((z): Block => [x, 0.25, z, 0.35, 0.48, 0.57, 0x161b1f])
-        ),
-      ],
-      carBody
-    ),
-    blocks(
-      [-0.56, 0.56].flatMap((x): Block[] => [
-        [x, 0.5, -1.45, 0.36, 0.17, 0.09, 0xffe6ad],
-        [x, 0.48, 1.45, 0.29, 0.15, 0.09, 0xe14f3d],
-      ]),
-      carLights
-    )
-  );
-  return car;
-}
-
-const carBody = new THREE.MeshLambertMaterial();
-const carLights = new THREE.MeshBasicMaterial();
