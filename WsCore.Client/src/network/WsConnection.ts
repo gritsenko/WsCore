@@ -34,6 +34,7 @@ export enum ServerEventType {
   LeaderboardResultEvent = 152,
   LeaderboardChangedEvent = 153,
   CitySnapshotEvent = 160,
+  CityTimedSnapshotEvent = 161,
   RoomListEvent = 250,
   RoomUsersUpdateEvent = 251,
   JoinRoomResultEvent = 252,
@@ -163,6 +164,7 @@ import { GamePlayBeatRequest } from './protocol/GamePlayBeatRequest';
 import { GamePlayEventsRequest } from './protocol/GamePlayEventsRequest';
 import { CityDriveRequest } from './protocol/CityDriveRequest';
 import { CitySnapshotEvent } from './protocol/CitySnapshotEvent';
+import { CityTimedSnapshotEvent } from './protocol/CityTimedSnapshotEvent';
 import { GamePlayEventData } from './protocol/GamePlayEventData';
 import { LeaderboardResultEvent } from './protocol/LeaderboardResultEvent';
 import { LeaderboardChangedEvent } from './protocol/LeaderboardChangedEvent';
@@ -212,6 +214,7 @@ export interface ServerEventHandlers {
   onLeaderboardResultEvent(msg: LeaderboardResultEvent): void;
   onLeaderboardChangedEvent(msg: LeaderboardChangedEvent): void;
   onCitySnapshotEvent(msg: CitySnapshotEvent): void;
+  onCityTimedSnapshotEvent(msg: CityTimedSnapshotEvent): void;
   onRoomListEvent(msg: RoomListEvent): void;
   onRoomUsersUpdateEvent(msg: RoomUsersUpdateEvent): void;
   onJoinRoomResultEvent(msg: JoinRoomResultEvent): void;
@@ -319,6 +322,9 @@ export const SERVER_EVENT_ROUTES: { readonly [K in ServerEventType]: ServerEvent
     h.onLeaderboardChangedEvent(m)
   ),
   [ServerEventType.CitySnapshotEvent]: route(CitySnapshotEvent, (h, m) => h.onCitySnapshotEvent(m)),
+  [ServerEventType.CityTimedSnapshotEvent]: route(CityTimedSnapshotEvent, (h, m) =>
+    h.onCityTimedSnapshotEvent(m)
+  ),
   [ServerEventType.RoomListEvent]: route(RoomListEvent, (h, m) => h.onRoomListEvent(m)),
   [ServerEventType.RoomUsersUpdateEvent]: route(RoomUsersUpdateEvent, (h, m) =>
     h.onRoomUsersUpdateEvent(m)
@@ -418,6 +424,7 @@ export default class WsConnection<T extends IPlayer = IPlayer> implements Server
   onLeaderboardResultEvent(_msg: LeaderboardResultEvent): void {}
   onLeaderboardChangedEvent(_msg: LeaderboardChangedEvent): void {}
   onCitySnapshotEvent(_msg: CitySnapshotEvent): void {}
+  onCityTimedSnapshotEvent(_msg: CityTimedSnapshotEvent): void {}
   onRoomListEvent(_msg: RoomListEvent): void {}
   onRoomUsersUpdateEvent(_msg: RoomUsersUpdateEvent): void {}
   onJoinRoomResultEvent(_msg: JoinRoomResultEvent): void {}

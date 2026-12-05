@@ -177,9 +177,13 @@ public class ClientGameFlowTests(EmbeddedServerFixture fixture) : IClassFixture<
         {
             await SendRequest(driver.Socket, new JoinRoomRequest(game.RoomId), ct);
             await driver.WaitFor<JoinRoomResultEvent>(ct, e => e.RoomId == game.RoomId && e.Success);
-            await SendRequest(driver.Socket, new CityDriveRequest { GameId = game.Id }, ct);
+            await SendRequest(driver.Socket, new CityDriveRequest
+            {
+                GameId = game.Id,
+                Keys = driver == b ? (byte)32 : (byte)0
+            }, ct);
         }
-        var ready = await b.WaitFor<CitySnapshotEvent>(ct, e => e.Cars.Count == 2);
+        var ready = await b.WaitFor<CityTimedSnapshotEvent>(ct, e => e.Cars.Count == 2);
         var startX = ready.Cars.Single(car => car.ClientId == bId).X;
         await SendRequest(outsider.Socket, new CityDriveRequest { GameId = game.Id, Keys = 1 }, ct);
         await SendRequest(b.Socket, new CityDriveRequest { GameId = game.Id, Keys = 1 }, ct);
@@ -189,6 +193,10 @@ public class ClientGameFlowTests(EmbeddedServerFixture fixture) : IClassFixture<
         Assert.Equal(2, moving.Cars.Count);
         Assert.DoesNotContain(moving.Cars, car => car.ClientId == outsiderId);
         Assert.Empty(outsider.All<CitySnapshotEvent>());
+        Assert.Empty(outsider.All<CityTimedSnapshotEvent>());
+        Assert.Empty(a.All<CityTimedSnapshotEvent>());
+        var later = await b.WaitFor<CityTimedSnapshotEvent>(ct, e => e.ServerTimeMs > ready.ServerTimeMs);
+        Assert.Equal(0, Math.IEEERemainder(later.ServerTimeMs - ready.ServerTimeMs, 66), 2);
 
         a.Clear();
         await SendRequest(b.Socket, new JoinRoomRequest("lobby"), ct);

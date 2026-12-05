@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { cityBridgeSource, DriveKey, type CityCar, type CityState } from './CityBridge';
+import { CarSnapshots, CityPlayback, type CarPose } from './CityPlayback';
 import { buildDistrict, carModel, label } from './DistrictView';
 import './city.css';
 
@@ -20,6 +21,8 @@ interface CarView {
   model: THREE.Group;
   tag: THREE.Sprite;
   state: CityCar;
+  snapshots: CarSnapshots;
+  pose: CarPose;
 }
 
 function start(status: HTMLElement): void {
@@ -83,12 +86,13 @@ function start(status: HTMLElement): void {
   }
 
   const cars = new Map<number, CarView>();
+  const playback = new CityPlayback();
   const portal = new URLSearchParams(location.search).get('_jam_o');
   const hosted = portal !== null && parent !== window;
   let localId = -1;
   let lastSnapshot = -Infinity;
+  let timed = false;
   const target = new THREE.Vector3(-25, 0, 43);
-  let tracking = false;
   if (!hosted) status.textContent = 'Для заезда откройте игру на витрине TOX';
 
   function drop(id: number, view: CarView): void {
@@ -104,13 +108,18 @@ function start(status: HTMLElement): void {
   window.addEventListener('message', event => {
     if (!hosted || event.origin !== portal || event.source !== parent) return;
     if (event.data?.source !== cityBridgeSource || !event.data.state) return;
-    const { cars: states, clientId } = event.data.state as CityState;
-    if (localId !== clientId) {
+    const { cars: states, clientId, serverTimeMs } = event.data.state as CityState;
+    const now = performance.now();
+    const hasServerTime = typeof serverTimeMs === 'number' && Number.isFinite(serverTimeMs);
+    if (localId !== clientId || hasServerTime !== timed || now - lastSnapshot > 1000) {
       for (const [id, view] of cars) drop(id, view);
       localId = clientId;
-      tracking = false;
+      timed = hasServerTime;
+      playback.reset();
     }
-    lastSnapshot = performance.now();
+    const time = hasServerTime ? serverTimeMs : now;
+    if (!playback.observe(time, now)) return;
+    lastSnapshot = now;
     const active = new Set(states.map(car => car.clientId));
     for (const [id, view] of cars) {
       if (!active.has(id)) drop(id, view);
@@ -125,6 +134,7 @@ function start(status: HTMLElement): void {
           existing.tag.material.map = label(name || 'Водитель', '#f4e7cd', '#1b2829');
         }
         existing.state = state;
+        existing.snapshots.push(time, state);
         continue;
       }
 
@@ -142,16 +152,15 @@ function start(status: HTMLElement): void {
       tag.visible = id !== localId;
       model.add(tag);
       scene.add(model);
-      cars.set(id, { model, tag, state });
+      const snapshots = new CarSnapshots();
+      snapshots.push(time, state);
+      cars.set(id, { model, tag, state, snapshots, pose: { ...state } });
     }
   });
 
-  let lastFrame = 0;
   let lastSent = -Infinity;
   let previousKeys = 0;
   function draw(now: number): void {
-    const dt = Math.min(0.05, (now - lastFrame) / 1000);
-    lastFrame = now;
     let keys = 0;
     for (const code of held) keys |= keyboard.get(code) ?? 0;
     for (const button of touching.values()) keys |= Number(button.dataset.drive);
@@ -161,33 +170,26 @@ function start(status: HTMLElement): void {
       previousKeys = keys;
     }
 
-    for (const { model, state } of cars.values()) {
-      const smoothing = 1 - Math.exp(-19 * dt);
-      model.position.x += (state.x - model.position.x) * smoothing;
-      model.position.z += (state.z - model.position.z) * smoothing;
-      const angle = -state.heading - model.rotation.y;
-      model.rotation.y += Math.atan2(Math.sin(angle), Math.cos(angle)) * smoothing;
+    const renderTime = playback.renderTime(now);
+    for (const { model, snapshots, pose } of cars.values()) {
+      snapshots.sample(renderTime, pose);
+      model.position.set(pose.x, 0, pose.z);
+      model.rotation.y = -pose.heading;
     }
 
     const local = cars.get(localId);
     const online = now - lastSnapshot <= 1500;
-    if (local) {
-      if (!tracking) {
-        target.copy(local.model.position);
-        tracking = true;
-      } else {
-        target.lerp(local.model.position, 1 - Math.exp(-7 * dt));
-      }
-    }
+    if (local) target.copy(local.model.position);
     if (hosted) {
-      const message = !online
-        ? 'Подключаемся к городу…'
-        : local
+      const message =
+        online && local
           ? `Машин в городе · ${cars.size}`
-          : 'Таксопарк заполнен. Ожидаем свободную машину…';
+          : online && cars.size >= 16
+            ? 'Таксопарк заполнен. Ожидаем свободную машину…'
+            : 'Подключаемся к городу…';
       if (status.textContent !== message) status.textContent = message;
     }
-    speed.value = String(online && local ? Math.round(Math.abs(local.state.speed) * 3.6) : 0);
+    speed.value = String(online && local ? Math.round(Math.abs(local.pose.speed) * 3.6) : 0);
     camera.position.set(target.x, 62, target.z + 24);
     camera.lookAt(target);
     renderer.render(scene, camera);

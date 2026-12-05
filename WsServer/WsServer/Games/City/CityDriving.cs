@@ -13,15 +13,18 @@ public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMes
     private const float CarRadius = 1.65f;
     private const int Capacity = 16;
     private const int InputMask = 31;
+    private const byte TimedSnapshotsFlag = 32;
     private static readonly District Map = LoadDistrict();
     private readonly Dictionary<uint, Driver> _drivers = new();
     private readonly float _step = Math.Clamp(options.TickIntervalMs / 1000f, 0.001f, 0.05f);
+    private readonly int _snapshotEveryTicks = Math.Max(1, options.SnapshotSendEveryTicks);
     private string? _gameId;
-    private float _snapshotTime;
+    private double _simulationTimeMs;
+    private int _ticksSinceSnapshot;
 
     public void Drive(uint clientId, string? gameId, byte keys)
     {
-        if (gameId is null || keys > InputMask ||
+        if (gameId is null || (keys & ~(InputMask | TimedSnapshotsFlag)) != 0 ||
             catalog.Find(gameId) is not { Current: not null } game || game.Id != gameId || game.Game.Slug != Slug ||
             rooms.GetClientRoom(clientId)?.Id != game.RoomId)
             return;
@@ -30,7 +33,7 @@ public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMes
         {
             _drivers.Clear();
             _gameId = gameId;
-            _snapshotTime = 0;
+            _ticksSinceSnapshot = 0;
         }
 
         if (!_drivers.TryGetValue(clientId, out var driver))
@@ -41,7 +44,9 @@ public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMes
             _drivers.Add(clientId, driver);
         }
 
-        driver.Keys = keys;
+        driver.Keys = (byte)(keys & InputMask);
+        // Keep the original payload for pages opened before this server release.
+        driver.TimedSnapshots |= (keys & TimedSnapshotsFlag) != 0;
         driver.LastInput = Stopwatch.GetTimestamp();
     }
 
@@ -65,18 +70,17 @@ public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMes
                 Step(driver);
         }
 
-        _snapshotTime += _step;
-        const float interval = 0.1f;
-        if (_snapshotTime < interval)
+        _simulationTimeMs += _step * 1000d;
+        if (++_ticksSinceSnapshot < _snapshotEveryTicks)
             return;
-        _snapshotTime %= interval;
+        _ticksSinceSnapshot = 0;
         if (_drivers.Count == 0)
             return;
 
-        var snapshot = new CitySnapshotEvent { GameId = game.Id };
+        var cars = new List<CityCarState>(_drivers.Count);
         foreach (var (id, driver) in _drivers)
         {
-            snapshot.Cars.Add(new CityCarState
+            cars.Add(new CityCarState
             {
                 ClientId = id,
                 Name = room.GetClient(id)?.Name ?? string.Empty,
@@ -86,8 +90,18 @@ public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMes
                 Speed = driver.Speed
             });
         }
-        messenger.BroadcastRoomSnapshot(room.Id, snapshot);
+        messenger.BroadcastRoomSnapshot(room.Id, new CityTimedSnapshotEvent
+        {
+            GameId = game.Id,
+            ServerTimeMs = _simulationTimeMs,
+            Cars = cars
+        }, PrefersTimedSnapshots);
+        messenger.BroadcastRoomSnapshot(room.Id, new CitySnapshotEvent { GameId = game.Id, Cars = cars },
+            id => !PrefersTimedSnapshots(id));
     }
+
+    private bool PrefersTimedSnapshots(uint clientId) =>
+        _drivers.TryGetValue(clientId, out var driver) && driver.TimedSnapshots;
 
     private Driver? Spawn()
     {
@@ -168,6 +182,7 @@ public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMes
     {
         public float X, Z, Heading, Speed;
         public byte Keys;
+        public bool TimedSnapshots;
         public long LastInput;
     }
 }

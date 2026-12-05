@@ -45,6 +45,8 @@ import type { ApiTokensEvent } from './protocol/ApiTokensEvent';
 import type { LeaderboardResultEvent } from './protocol/LeaderboardResultEvent';
 import type { LeaderboardChangedEvent } from './protocol/LeaderboardChangedEvent';
 import type { CitySnapshotEvent } from './protocol/CitySnapshotEvent';
+import type { CityTimedSnapshotEvent } from './protocol/CityTimedSnapshotEvent';
+import { cityTimedSnapshotsFlag } from '../city/CityBridge';
 import {
   ChannelAdmin,
   ChannelPermissions,
@@ -105,6 +107,8 @@ export default class WsClient<T extends IPlayer = IPlayer> extends WsConnection<
   /** Local clock (ms) used to timestamp snapshot arrivals; replaceable in tests. */
   now: () => number = () => performance.now();
   private readonly tickIncluded = new Set<number>();
+  private cityTimingSupported = false;
+  private lastCityTimingProbe = -Infinity;
 
   // Room-aware properties
   currentCommunicationMode: CommunicationMode = CommunicationMode.TextChat;
@@ -172,6 +176,8 @@ export default class WsClient<T extends IPlayer = IPlayer> extends WsConnection<
     // Every InitPlayerEvent (first connect OR reconnect) starts a fresh session:
     // the server assigns a new clientId and knows nothing about the previous one.
     this.resetSession();
+    this.cityTimingSupported = false;
+    this.lastCityTimingProbe = -Infinity;
 
     this.clientId = msg.clientId;
     this.awaitingHomeRoom = true;
@@ -472,10 +478,39 @@ export default class WsClient<T extends IPlayer = IPlayer> extends WsConnection<
     this.emitter.emit('leaderboardChanged', msg.gameId ?? '', msg.board ?? '');
   }
 
+  override sendCityDriveRequest(gameId: string, keys: number): void {
+    if (this.cityTimingSupported) {
+      super.sendCityDriveRequest(gameId, keys | cityTimedSnapshotsFlag);
+      return;
+    }
+
+    // Older servers ignore the capability bit. Send regular input until a timed
+    // snapshot confirms support, including when the portal is cached across a rollback.
+    const now = this.now();
+    if (now - this.lastCityTimingProbe >= 500) {
+      this.lastCityTimingProbe = now;
+      super.sendCityDriveRequest(gameId, keys | cityTimedSnapshotsFlag);
+    }
+    super.sendCityDriveRequest(gameId, keys);
+  }
+
   override onCitySnapshotEvent(msg: CitySnapshotEvent): void {
+    this.emitCitySnapshot(msg);
+  }
+
+  override onCityTimedSnapshotEvent(msg: CityTimedSnapshotEvent): void {
+    this.cityTimingSupported = true;
+    this.emitCitySnapshot(msg, msg.serverTimeMs);
+  }
+
+  private emitCitySnapshot(
+    msg: CitySnapshotEvent | CityTimedSnapshotEvent,
+    serverTimeMs?: number
+  ): void {
     this.emitter.emit('citySnapshot', msg.gameId ?? '', {
       clientId: this.clientId,
       cars: msg.cars?.filter(car => car !== null) ?? [],
+      serverTimeMs,
     });
   }
 

@@ -1,5 +1,6 @@
 export const citySlug = 'voxel-city';
 export const cityBridgeSource = 'wscore-city';
+export const cityTimedSnapshotsFlag = 32;
 
 export enum DriveKey {
   Forward = 1,
@@ -21,4 +22,5 @@ export interface CityCar {
 export interface CityState {
   clientId: number;
   cars: CityCar[];
+  serverTimeMs?: number;
 }

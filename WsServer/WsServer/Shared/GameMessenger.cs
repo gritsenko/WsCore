@@ -84,14 +84,20 @@ public class GameMessenger : IGameMessenger
         return false;
     }
 
-    public void BroadcastRoomSnapshot<TEventMessage>(string roomId, TEventMessage @event)
+    public void BroadcastRoomSnapshot<TEventMessage>(string roomId, TEventMessage @event, Func<uint, bool> recipient)
         where TEventMessage : IServerEvent
     {
         if (_roomManager?.GetRoom(roomId) is not { } room)
             return;
-        var segment = _messageSerializer.Serialize(@event);
+        ArraySegment<byte>? segment = null;
         foreach (var id in room.GetClientIds())
-            _connectionManager.GetConnectionById(id)?.SendLatest(segment);
+        {
+            if (recipient(id) && _connectionManager.GetConnectionById(id) is { } connection)
+            {
+                segment ??= _messageSerializer.Serialize(@event);
+                connection.SendLatest(segment.Value);
+            }
+        }
     }
 
     /// <summary>
