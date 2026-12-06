@@ -8,6 +8,7 @@ export class CityCarState {
     z: number;
     heading: number;
     speed: number;
+    color: number;
 
     constructor() {
         this.clientId = 0;
@@ -16,6 +17,7 @@ export class CityCarState {
         this.z = 0;
         this.heading = 0;
         this.speed = 0;
+        this.color = 0;
 
     }
 
@@ -31,13 +33,14 @@ export class CityCarState {
             return;
         }
 
-        writer.writeObjectHeader(6);
+        writer.writeObjectHeader(7);
         writer.writeUint32(value.clientId);
         writer.writeString(value.name);
         writer.writeFloat32(value.x);
         writer.writeFloat32(value.z);
         writer.writeFloat32(value.heading);
         writer.writeFloat32(value.speed);
+        writer.writeUint8(value.color);
 
     }
 
@@ -62,16 +65,17 @@ export class CityCarState {
         }
 
         const value = new CityCarState();
-        if (count == 6) {
+        if (count == 7) {
             value.clientId = reader.readUint32();
             value.name = reader.readString();
             value.x = reader.readFloat32();
             value.z = reader.readFloat32();
             value.heading = reader.readFloat32();
             value.speed = reader.readFloat32();
+            value.color = reader.readUint8();
 
         }
-        else if (count > 6) {
+        else if (count > 7) {
             throw new Error("Current object's property count is larger than type schema, can't deserialize about versioning.");
         }
         else {
@@ -82,6 +86,7 @@ export class CityCarState {
             value.z = reader.readFloat32(); if (count == 4) return value;
             value.heading = reader.readFloat32(); if (count == 5) return value;
             value.speed = reader.readFloat32(); if (count == 6) return value;
+            value.color = reader.readUint8(); if (count == 7) return value;
 
         }
         return value;

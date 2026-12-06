@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DriveKey } from './CityBridge';
-import { mapBlocked, PredictedCar, simStep, stepCar, type CarState } from './Driving';
+import { mapCollision, PredictedCar, simStep, stepCar, type CarState } from './Driving';
 
-const open = () => false;
+const open = () => -Infinity;
 const start = (): CarState => ({ x: 0, z: 0, heading: Math.PI / 2, speed: 0 });
 
 /** Keys pressed over time: forward, then a long right turn, then coasting. */
@@ -20,14 +20,26 @@ describe('city driving', () => {
   });
 
   it('stops at the district limit and at buildings', () => {
-    const blocked = mapBlocked(63, [{ x: 10, z: 0, width: 4, depth: 4 }]);
-    expect(blocked(70, 0)).toBe(true);
-    expect(blocked(7, 0)).toBe(true);
-    expect(blocked(0, 0)).toBe(false);
+    const collision = mapCollision(63, [{ x: 10, z: 0, width: 4, depth: 4 }]);
+    expect(collision(70, 0)).toBeGreaterThan(0);
+    expect(collision(7, 0)).toBeGreaterThan(0);
+    expect(collision(0, 0)).toBeLessThanOrEqual(0);
     const car = start();
-    for (let i = 0; i < 100; i++) stepCar(car, DriveKey.Forward, simStep, blocked);
+    for (let i = 0; i < 100; i++) stepCar(car, DriveKey.Forward, simStep, collision);
     expect(car.x).toBeLessThan(8.35);
     expect(car.speed).toBe(0);
+  });
+
+  it('backs out of an obstacle it was pushed into, but never drives deeper', () => {
+    // A lamp post, and a car whose correction left it overlapping the post a little.
+    const collision = mapCollision(63, [{ x: 2, z: 0, width: 0.5, depth: 0.5 }]);
+    const car: CarState = { x: 0.3, z: 0, heading: Math.PI / 2, speed: 0 };
+    expect(collision(car.x, car.z)).toBeGreaterThan(0);
+    for (let i = 0; i < 10; i++) stepCar(car, DriveKey.Forward, simStep, collision);
+    expect(car.x).toBe(0.3);
+    for (let i = 0; i < 10; i++) stepCar(car, DriveKey.Reverse, simStep, collision);
+    expect(car.x).toBeLessThan(0.3);
+    expect(collision(car.x, car.z)).toBeLessThanOrEqual(0);
   });
 
   it('follows the server closely when both see the same keys late', () => {

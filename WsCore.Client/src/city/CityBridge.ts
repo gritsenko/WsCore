@@ -17,6 +17,8 @@ export interface CityCar {
   z: number;
   heading: number;
   speed: number;
+  /** Paint index given by the server (absent from servers before it was added). */
+  color?: number;
 }
 
 export interface CityState {

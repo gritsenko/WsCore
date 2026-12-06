@@ -23,4 +23,6 @@ public partial class CityCarState
     public float Z;
     public float Heading;
     public float Speed;
+    /// <summary>The car's paint, one of 16, given at spawn and unique among the cars in the city.</summary>
+    public byte Color;
 }

@@ -87,7 +87,8 @@ public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMes
                 X = driver.X,
                 Z = driver.Z,
                 Heading = driver.Heading,
-                Speed = driver.Speed
+                Speed = driver.Speed,
+                Color = driver.Color
             });
         }
         messenger.BroadcastRoomSnapshot(room.Id, new CityTimedSnapshotEvent
@@ -109,10 +110,22 @@ public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMes
         {
             var x = -39 + bay % 8 * 5;
             var z = 45 + bay / 8 * 5;
-            if (!Blocked(x, z, null))
-                return new Driver { X = x, Z = z, Heading = MathF.PI / 2 };
+            if (Penetration(x, z, null) <= 0)
+                return new Driver { X = x, Z = z, Heading = MathF.PI / 2, Color = FreeColor() };
         }
         return null;
+    }
+
+    /// <summary>The lowest paint no car in the city has: every driver gets a colour of their own.</summary>
+    private byte FreeColor()
+    {
+        var used = 0;
+        foreach (var other in _drivers.Values)
+            used |= 1 << other.Color;
+        for (byte color = 0; color < Capacity; color++)
+            if ((used & (1 << color)) == 0)
+                return color;
+        return 0;
     }
 
     private void Step(Driver car)
@@ -136,7 +149,10 @@ public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMes
         var travel = car.Speed * _step;
         var x = car.X + MathF.Sin(car.Heading) * travel;
         var z = car.Z - MathF.Cos(car.Heading) * travel;
-        if (!Blocked(x, z, car))
+        // A move is refused only if it pushes further into something, so a car that ended up
+        // touching an obstacle (the page's prediction can nudge it there) can always back out.
+        var depth = Penetration(x, z, car);
+        if (depth <= 0 || depth < Penetration(car.X, car.Z, car) - 0.0001f)
         {
             car.X = x;
             car.Z = z;
@@ -147,16 +163,15 @@ public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMes
         }
     }
 
-    private bool Blocked(float x, float z, Driver? self)
+    /// <summary>How deep a car at (x, z) would be in the limit, an obstacle or another car; ≤ 0 = free.</summary>
+    private float Penetration(float x, float z, Driver? self)
     {
-        if (MathF.Abs(x) + CarRadius > Map.Limit || MathF.Abs(z) + CarRadius > Map.Limit)
-            return true;
+        var depth = MathF.Max(MathF.Abs(x), MathF.Abs(z)) + CarRadius - Map.Limit;
         foreach (var building in Map.Obstacles)
         {
             var dx = MathF.Max(0, MathF.Abs(x - building.X) - building.Width / 2);
             var dz = MathF.Max(0, MathF.Abs(z - building.Z) - building.Depth / 2);
-            if (dx * dx + dz * dz < CarRadius * CarRadius)
-                return true;
+            depth = MathF.Max(depth, CarRadius - MathF.Sqrt(dx * dx + dz * dz));
         }
         foreach (var other in _drivers.Values)
         {
@@ -164,10 +179,9 @@ public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMes
                 continue;
             var dx = x - other.X;
             var dz = z - other.Z;
-            if (dx * dx + dz * dz < 4 * CarRadius * CarRadius)
-                return true;
+            depth = MathF.Max(depth, 2 * CarRadius - MathF.Sqrt(dx * dx + dz * dz));
         }
-        return false;
+        return depth;
     }
 
     private static District LoadDistrict()
@@ -187,6 +201,7 @@ public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMes
     {
         public float X, Z, Heading, Speed;
         public byte Keys;
+        public byte Color;
         public bool TimedSnapshots;
         public long LastInput;
     }

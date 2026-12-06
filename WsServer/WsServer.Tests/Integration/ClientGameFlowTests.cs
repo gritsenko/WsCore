@@ -185,11 +185,15 @@ public class ClientGameFlowTests(EmbeddedServerFixture fixture) : IClassFixture<
         }
         var ready = await b.WaitFor<CityTimedSnapshotEvent>(ct, e => e.Cars.Count == 2);
         var startX = ready.Cars.Single(car => car.ClientId == bId).X;
+        // Every driver gets a paint of their own, and keeps it.
+        Assert.Equal(2, ready.Cars.Select(car => car.Color).Distinct().Count());
         await SendRequest(outsider.Socket, new CityDriveRequest { GameId = game.Id, Keys = 1 }, ct);
         await SendRequest(b.Socket, new CityDriveRequest { GameId = game.Id, Keys = 1 }, ct);
         var moving = await a.WaitFor<CitySnapshotEvent>(
             ct, e => e.Cars.Any(car => car.ClientId == bId && car.X > startX && car.Speed > 0));
         Assert.Equal(game.Id, moving.GameId);
+        Assert.Equal(ready.Cars.Single(car => car.ClientId == bId).Color,
+            moving.Cars.Single(car => car.ClientId == bId).Color);
         Assert.Equal(2, moving.Cars.Count);
         Assert.DoesNotContain(moving.Cars, car => car.ClientId == outsiderId);
         Assert.Empty(outsider.All<CitySnapshotEvent>());

@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { cityBridgeSource, DriveKey, type CityCar, type CityState } from './CityBridge';
 import { CarSnapshots, CityPlayback, type CarPose } from './CityPlayback';
-import { carRadius, mapBlocked, PredictedCar, type Blocked } from './Driving';
+import { carRadius, mapCollision, PredictedCar, type Collision } from './Driving';
 import { PixelView } from './render/PixelView';
 import { voxelGeometry, voxelMaterial, xrayMaterial } from './render/VoxelMaterial';
 import { taxiMesh } from './world/CarModel';
+import { carPaint } from './world/Paint';
 import { buildCity, cityMap, type CityMeshes } from './world/CityWorld';
 import './city.css';
 
@@ -19,14 +20,15 @@ const keyboard = new Map([
   ['ArrowRight', DriveKey.Right],
   ['Space', DriveKey.Handbrake],
 ]);
-const ownColor = 0xf2b632;
-const colors = [0x3f9a96, 0xc9563f, 0x6f86d0, 0x9da447, 0xb46aa6, 0xe0e0d8];
 /** Where the sun comes from: high, from the back left, so shadows fall to the lower right. */
 const sunDirection = new THREE.Vector3(-0.42, 0.82, -0.12).normalize();
 const shadowMapSize = 2048;
 
 interface CarView {
   group: THREE.Group;
+  body: THREE.Mesh;
+  xray: THREE.Mesh;
+  color: number;
   tag: HTMLElement | null;
   name: string | null;
   snapshots: CarSnapshots;
@@ -113,7 +115,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
   const playback = new CityPlayback();
   const portal = new URLSearchParams(location.search).get('_jam_o');
   const hosted = portal !== null && parent !== window;
-  const mapCollision = mapBlocked(cityMap.limit, [...cityMap.buildings, ...cityMap.props]);
+  const staticCollision = mapCollision(cityMap.limit, [...cityMap.buildings, ...cityMap.props]);
   let local: PredictedCar | null = null;
   let localId = -1;
   let lastSnapshot = -Infinity;
@@ -122,7 +124,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
   function addCar(id: number, color: number, name: string | null): CarView {
     const group = new THREE.Group();
     const geometry = carGeometry(color);
-    const xray = new THREE.Mesh(geometry, color === ownColor ? ownXray : otherXray);
+    const xray = new THREE.Mesh(geometry, id === localId ? ownXray : otherXray);
     xray.renderOrder = 1;
     const body = new THREE.Mesh(geometry, material);
     body.renderOrder = 2;
@@ -139,6 +141,9 @@ function start(status: HTMLElement, world: CityMeshes): void {
     }
     const view: CarView = {
       group,
+      body,
+      xray,
+      color,
       tag,
       name,
       snapshots: new CarSnapshots(),
@@ -161,7 +166,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
     status.textContent = 'Тестовый заезд. Чтобы ездить вместе, откройте игру на витрине TOX';
     localId = 0;
     local = new PredictedCar({ x: -39, z: 45, heading: Math.PI / 2, speed: 0 });
-    addCar(localId, ownColor, null);
+    addCar(localId, carPaint(0, localId), null);
   }
 
   window.addEventListener('message', event => {
@@ -187,8 +192,13 @@ function start(status: HTMLElement, world: CityMeshes): void {
     for (const state of states) {
       const id = state.clientId;
       const own = id === localId;
-      const view =
-        cars.get(id) ?? addCar(id, own ? ownColor : colors[id % colors.length], state.name);
+      // Everyone, the driver included, sees a car in the paint the server gave it.
+      const color = carPaint(state.color, id);
+      const view = cars.get(id) ?? addCar(id, color, state.name);
+      if (view.color !== color) {
+        view.color = color;
+        view.body.geometry = view.xray.geometry = carGeometry(color);
+      }
       if (view.tag && view.name !== state.name) {
         view.name = state.name;
         view.tag.textContent = state.name || 'Водитель';
@@ -203,13 +213,13 @@ function start(status: HTMLElement, world: CityMeshes): void {
   });
 
   // Other cars, as the local car sees them: where they are drawn right now.
-  const blocked: Blocked = (x, z) => {
-    if (mapCollision(x, z)) return true;
+  const collision: Collision = (x, z) => {
+    let depth = staticCollision(x, z);
     for (const [id, { pose }] of cars) {
-      if (id !== localId && (x - pose.x) ** 2 + (z - pose.z) ** 2 < 4 * carRadius * carRadius)
-        return true;
+      if (id !== localId)
+        depth = Math.max(depth, 2 * carRadius - Math.hypot(x - pose.x, z - pose.z));
     }
-    return false;
+    return depth;
   };
 
   const focus = new THREE.Vector3(-39, 0, 45);
@@ -238,7 +248,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
     const renderTime = playback.renderTime(now);
     for (const [id, car] of cars) {
       if (id === localId && local) {
-        local.advance(seconds, keys, blocked);
+        local.advance(seconds, keys, collision);
         local.pose(car.pose);
       } else {
         car.snapshots.sample(renderTime, car.pose);

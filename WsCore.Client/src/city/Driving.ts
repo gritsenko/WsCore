@@ -22,14 +22,15 @@ export interface Obstacle {
   depth: number;
 }
 
-export type Blocked = (x: number, z: number) => boolean;
+/** How deep a car at (x, z) would be in something; ≤ 0 = free. */
+export type Collision = (x: number, z: number) => number;
 
 const tau = Math.PI * 2;
 const wrap = (angle: number) => angle - tau * Math.round(angle / tau);
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 /** One simulation step, the same rules as the server's CityDriving.Step. */
-export function stepCar(car: CarState, keys: number, dt: number, blocked: Blocked): void {
+export function stepCar(car: CarState, keys: number, dt: number, collision: Collision): void {
   const throttle = (keys & DriveKey.Forward ? 1 : 0) - (keys & DriveKey.Reverse ? 1 : 0);
   const steer = (keys & DriveKey.Right ? 1 : 0) - (keys & DriveKey.Left ? 1 : 0);
   const handbrake = (keys & DriveKey.Handbrake) !== 0;
@@ -46,7 +47,10 @@ export function stepCar(car: CarState, keys: number, dt: number, blocked: Blocke
   const travel = car.speed * dt;
   const x = car.x + Math.sin(car.heading) * travel;
   const z = car.z - Math.cos(car.heading) * travel;
-  if (!blocked(x, z)) {
+  // Refused only if it pushes further in: a car the server's correction left touching an
+  // obstacle can always back out instead of sticking to it.
+  const depth = collision(x, z);
+  if (depth <= 0 || depth < collision(car.x, car.z) - 0.0001) {
     car.x = x;
     car.z = z;
   } else {
@@ -55,15 +59,15 @@ export function stepCar(car: CarState, keys: number, dt: number, blocked: Blocke
 }
 
 /** The district's static collision, as on the server: the limit and every box. */
-export function mapBlocked(limit: number, obstacles: readonly Obstacle[]): Blocked {
+export function mapCollision(limit: number, obstacles: readonly Obstacle[]): Collision {
   return (x, z) => {
-    if (Math.abs(x) + carRadius > limit || Math.abs(z) + carRadius > limit) return true;
+    let depth = Math.max(Math.abs(x), Math.abs(z)) + carRadius - limit;
     for (const box of obstacles) {
       const dx = Math.max(0, Math.abs(x - box.x) - box.width / 2);
       const dz = Math.max(0, Math.abs(z - box.z) - box.depth / 2);
-      if (dx * dx + dz * dz < carRadius * carRadius) return true;
+      depth = Math.max(depth, carRadius - Math.hypot(dx, dz));
     }
-    return false;
+    return depth;
   };
 }
 
@@ -92,12 +96,12 @@ export class PredictedCar {
     this.history.push({ ...start });
   }
 
-  advance(seconds: number, keys: number, blocked: Blocked): void {
+  advance(seconds: number, keys: number, collision: Collision): void {
     this.accumulator += Math.min(seconds, 0.25);
     while (this.accumulator >= simStep) {
       this.accumulator -= simStep;
       copy(this.state, this.previous);
-      stepCar(this.state, keys, simStep, blocked);
+      stepCar(this.state, keys, simStep, collision);
       this.history.push({ ...this.state });
       if (this.history.length > historySteps) this.history.shift();
     }

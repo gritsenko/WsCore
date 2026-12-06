@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { carRadius, mapBlocked } from '../Driving';
+import { carRadius, mapCollision } from '../Driving';
 import { taxiMesh } from './CarModel';
+import { carPaint, carPaints } from './Paint';
 import { buildCity, cityMap } from './CityWorld';
 
 describe('voxel city', () => {
@@ -33,7 +34,8 @@ describe('voxel city', () => {
         );
       }
     }
-    const blocked = mapBlocked(cityMap.limit, [...cityMap.buildings, ...cityMap.props]);
+    const collision = mapCollision(cityMap.limit, [...cityMap.buildings, ...cityMap.props]);
+    const blocked = (x: number, z: number) => collision(x, z) > 0;
     for (let bay = 0; bay < 16; bay++) {
       expect(blocked(-39 + (bay % 8) * 5, 45 + Math.floor(bay / 8) * 5)).toBe(false);
     }
@@ -44,6 +46,16 @@ describe('voxel city', () => {
         expect(blocked(t, road)).toBe(false);
       }
     }
+  });
+
+  it('keeps the buildings low enough to see the streets over them', () => {
+    for (const building of cityMap.buildings) expect(building.height).toBeLessThanOrEqual(9);
+  });
+
+  it('gives every one of the 16 cars its own paint, the same for everyone', () => {
+    expect(new Set(carPaints).size).toBe(16);
+    expect(carPaint(3, 99)).toBe(carPaints[3]);
+    expect(carPaint(undefined, 17)).toBe(carPaints[1]);
   });
 
   it('builds a taxi centred on its footprint', () => {
