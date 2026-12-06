@@ -10,8 +10,12 @@ describe('voxel city', () => {
   const seconds = (performance.now() - started) / 1000;
 
   it('meshes the district quickly enough to build on page load', () => {
-    const quads = city.chunks.reduce((sum, chunk) => sum + chunk.indices.length / 6, 0);
+    const quads = [...city.chunks, ...city.occluders].reduce(
+      (sum, chunk) => sum + chunk.indices.length / 6,
+      0
+    );
     expect(city.chunks.length).toBeGreaterThan(20);
+    expect(city.occluders.length).toBeGreaterThan(0);
     expect(quads).toBeLessThan(900_000);
     expect(seconds).toBeLessThan(8);
   });

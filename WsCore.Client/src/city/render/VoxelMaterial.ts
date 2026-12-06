@@ -17,8 +17,14 @@ export function voxelGeometry(mesh: MeshData): THREE.BufferGeometry {
  * Lit, shadowed voxels. Colours come from the vertices (AO is baked in); each voxel's
  * brightness is nudged by a hash of its cell, so surfaces read as many little cubes.
  */
-export function voxelMaterial(): THREE.MeshLambertMaterial {
+export function voxelMaterial(occluder = false): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  // The visible surface leaves its kind in the stencil (whatever passes the depth test
+  // last is what is seen): 1 = something that can hide a car, 0 = trees, lamps, ground…
+  material.stencilWrite = true;
+  material.stencilRef = occluder ? stencilOccluder : 0;
+  material.stencilFunc = THREE.AlwaysStencilFunc;
+  material.stencilZPass = THREE.ReplaceStencilOp;
   material.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -58,12 +64,23 @@ export function voxelMaterial(): THREE.MeshLambertMaterial {
   return material;
 }
 
-/** Cars seen through whatever hides them: a dotted silhouette, drawn only where occluded. */
+const stencilOccluder = 1;
+
+/**
+ * Cars seen through whatever hides them: a dotted silhouette, drawn only where occluded —
+ * and only by a building (the stencil), not by a tree or a lamp that hides just a part.
+ */
 export function xrayMaterial(color: number): THREE.MeshBasicMaterial {
   const material = new THREE.MeshBasicMaterial({
     color,
     depthWrite: false,
     depthFunc: THREE.GreaterDepth,
+    stencilWrite: true,
+    stencilRef: stencilOccluder,
+    stencilFunc: THREE.EqualStencilFunc,
+    stencilFail: THREE.KeepStencilOp,
+    stencilZFail: THREE.KeepStencilOp,
+    stencilZPass: THREE.KeepStencilOp,
   });
   material.onBeforeCompile = shader => {
     shader.fragmentShader = shader.fragmentShader.replace(

@@ -73,6 +73,7 @@ export default class GameHost {
   private notice: HTMLDivElement | null = null;
   private readonly frameWrap: HTMLDivElement;
   private lastCityInput = -Infinity;
+  private pendingCityKeys: number | null = null;
 
   constructor(
     game: PortalGame,
@@ -241,15 +242,34 @@ export default class GameHost {
     if (!isFromFrame(e, this.frame.contentWindow, this.frameOrigin)) return;
     if (e.data?.source === cityBridgeSource) {
       const { keys } = e.data;
-      const now = performance.now();
-      if (Number.isInteger(keys) && keys >= 0 && keys <= 31 && now - this.lastCityInput >= 25) {
-        this.lastCityInput = now;
-        this.options.cityInput?.(keys);
-      }
+      if (Number.isInteger(keys) && keys >= 0 && keys <= 31) this.sendCityKeys(keys);
       return;
     }
     this.bridge.receive(e.data);
   };
+
+  /**
+   * At most one key message per 25 ms reaches the server; one that comes sooner waits for its
+   * turn instead of being dropped (a dropped release would hold the throttle until the next
+   * repeat), and only the latest of those waiting is sent.
+   */
+  private sendCityKeys(keys: number): void {
+    const wait = this.lastCityInput + 25 - performance.now();
+    if (wait > 0) {
+      const scheduled = this.pendingCityKeys !== null;
+      this.pendingCityKeys = keys;
+      if (!scheduled) {
+        this.later(() => {
+          const latest = this.pendingCityKeys;
+          this.pendingCityKeys = null;
+          if (latest !== null) this.sendCityKeys(latest);
+        }, wait);
+      }
+      return;
+    }
+    this.lastCityInput = performance.now();
+    this.options.cityInput?.(keys);
+  }
 
   private post(type: string, payload: Record<string, unknown>): void {
     try {

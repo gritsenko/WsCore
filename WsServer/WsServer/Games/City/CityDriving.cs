@@ -11,6 +11,10 @@ public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMes
 {
     public const string Slug = "voxel-city";
     private const float CarRadius = 1.65f;
+    /// <summary>Speed kept per step while sliding along an obstacle.</summary>
+    private const float SlideKeep = 0.85f;
+    /// <summary>A slide needs at least this share of the move along its axis; a head-on hit stops.</summary>
+    private const float SlideShare = 0.2f;
     private const int Capacity = 16;
     private const int InputMask = 31;
     private const byte TimedSnapshotsFlag = 32;
@@ -149,13 +153,31 @@ public sealed class CityDriving(GameCatalog catalog, RoomManager rooms, IGameMes
         var travel = car.Speed * _step;
         var x = car.X + MathF.Sin(car.Heading) * travel;
         var z = car.Z - MathF.Cos(car.Heading) * travel;
-        // A move is refused only if it pushes further into something, so a car that ended up
-        // touching an obstacle (the page's prediction can nudge it there) can always back out.
-        var depth = Penetration(x, z, car);
-        if (depth <= 0 || depth < Penetration(car.X, car.Z, car) - 0.0001f)
+        // A move is refused only if it pushes further into something, so a car left touching
+        // an obstacle can always back out. A refused move slides along the obstacle on one axis
+        // (the boxes are axis-aligned) and loses speed; only a move refused on both axes stops
+        // the car. The page's prediction (Driving.ts stepCar) does exactly the same.
+        var here = Penetration(car.X, car.Z, car);
+        bool Allowed(float nx, float nz)
+        {
+            var depth = Penetration(nx, nz, car);
+            return depth <= 0 || depth < here - 0.0001f;
+        }
+
+        if (Allowed(x, z))
         {
             car.X = x;
             car.Z = z;
+        }
+        else if (MathF.Abs(x - car.X) > SlideShare * MathF.Abs(travel) && Allowed(x, car.Z))
+        {
+            car.X = x;
+            car.Speed *= SlideKeep;
+        }
+        else if (MathF.Abs(z - car.Z) > SlideShare * MathF.Abs(travel) && Allowed(car.X, z))
+        {
+            car.Z = z;
+            car.Speed *= SlideKeep;
         }
         else
         {

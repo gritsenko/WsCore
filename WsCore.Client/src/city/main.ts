@@ -5,6 +5,7 @@ import { carRadius, mapCollision, PredictedCar, type Collision } from './Driving
 import { PixelView } from './render/PixelView';
 import { voxelGeometry, voxelMaterial, xrayMaterial } from './render/VoxelMaterial';
 import { taxiMesh } from './world/CarModel';
+import type { MeshData } from './voxel/Mesher';
 import { carPaint } from './world/Paint';
 import { buildCity, cityMap, type CityMeshes } from './world/CityWorld';
 import './city.css';
@@ -23,6 +24,8 @@ const keyboard = new Map([
 /** Where the sun comes from: high, from the back left, so shadows fall to the lower right. */
 const sunDirection = new THREE.Vector3(-0.42, 0.82, -0.12).normalize();
 const shadowMapSize = 2048;
+/** No snapshot for this long counts as a stalled link (the server drops keys after 400 ms). */
+const stallMs = 400;
 
 interface CarView {
   group: THREE.Group;
@@ -64,12 +67,15 @@ function start(status: HTMLElement, world: CityMeshes): void {
   let shadowHalf = 0;
 
   const material = voxelMaterial();
-  for (const chunk of world.chunks) {
-    const mesh = new THREE.Mesh(voxelGeometry(chunk), material);
+  const occluderMaterial = voxelMaterial(true);
+  const addChunk = (chunk: MeshData, chunkMaterial: THREE.Material) => {
+    const mesh = new THREE.Mesh(voxelGeometry(chunk), chunkMaterial);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     scene.add(mesh);
-  }
+  };
+  for (const chunk of world.chunks) addChunk(chunk, material);
+  for (const chunk of world.occluders) addChunk(chunk, occluderMaterial);
 
   const geometries = new Map<number, THREE.BufferGeometry>();
   const carGeometry = (color: number) => {
@@ -204,7 +210,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
         view.tag.textContent = state.name || 'Водитель';
       }
       if (own) {
-        if (local) local.reconcile(state);
+        if (local) local.reconcile(state, hasServerTime ? serverTimeMs : undefined);
         else local = new PredictedCar(state);
       } else {
         view.snapshots.push(time, state as CityCar);
@@ -239,7 +245,9 @@ function start(status: HTMLElement, world: CityMeshes): void {
     let keys = 0;
     for (const code of held) keys |= keyboard.get(code) ?? 0;
     for (const button of touching.values()) keys |= Number(button.dataset.drive);
-    if (hosted && (now - lastSent >= 100 || (keys !== previousKeys && now - lastSent >= 35))) {
+    // Every change goes at once (the portal page keeps the latest if they come too fast), and
+    // the keys are repeated every 100 ms: the server forgets them after 0.4 s of silence.
+    if (hosted && (now - lastSent >= 100 || keys !== previousKeys)) {
       parent.postMessage({ source: cityBridgeSource, keys }, portal);
       lastSent = now;
       previousKeys = keys;
@@ -248,7 +256,9 @@ function start(status: HTMLElement, world: CityMeshes): void {
     const renderTime = playback.renderTime(now);
     for (const [id, car] of cars) {
       if (id === localId && local) {
-        local.advance(seconds, keys, collision);
+        // Snapshots stopped (a stalled link): our keys are not reaching the server either, and
+        // it lets go of them after 0.4 s, so let go here too rather than drive on alone.
+        local.advance(seconds, hosted && now - lastSnapshot > stallMs ? 0 : keys, collision);
         local.pose(car.pose);
       } else {
         car.snapshots.sample(renderTime, car.pose);

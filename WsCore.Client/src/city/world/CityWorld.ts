@@ -45,10 +45,14 @@ interface Placed {
   z: number;
   /** A shared model meshed once and moved into place (trees, lamps, containers). */
   shared?: MeshData;
+  /** Big enough to hide a car: the car's silhouette shows through it (buildings). */
+  occluder?: boolean;
 }
 
 export interface CityMeshes {
   chunks: MeshData[];
+  /** Buildings, apart from the rest: only these show a hidden car's silhouette. */
+  occluders: MeshData[];
   /** Height of the ground surface (road, sidewalk, grass) at a world point. */
   groundTop: (x: number, z: number) => number;
 }
@@ -146,10 +150,9 @@ export function buildCity(palette: Palette = cityPalette()): CityMeshes {
   };
 
   const chunks = cells / chunk;
-  const parts: { mesh: MeshData; offset?: [number, number, number] }[][] = Array.from(
-    { length: chunks * chunks },
-    () => []
-  );
+  type Part = { mesh: MeshData; offset?: [number, number, number] };
+  const parts: Part[][] = Array.from({ length: chunks * chunks }, () => []);
+  const occluderParts: Part[][] = Array.from({ length: chunks * chunks }, () => []);
   const chunkOf = (x: number, z: number) =>
     Math.min(chunks - 1, Math.max(0, Math.floor(x / chunk))) +
     Math.min(chunks - 1, Math.max(0, Math.floor(z / chunk))) * chunks;
@@ -184,7 +187,8 @@ export function buildCity(palette: Palette = cityPalette()): CityMeshes {
         outside: solid,
         skipBottom: true,
       });
-    parts[chunkOf(item.x + (item.model.sx >> 1), item.z + (item.model.sz >> 1))].push({
+    const into = item.occluder ? occluderParts : parts;
+    into[chunkOf(item.x + (item.model.sx >> 1), item.z + (item.model.sz >> 1))].push({
       mesh,
       offset: item.shared ? at(item.x, item.y, item.z) : [-worldHalf, 0, -worldHalf],
     });
@@ -192,6 +196,7 @@ export function buildCity(palette: Palette = cityPalette()): CityMeshes {
 
   return {
     chunks: parts.filter(list => list.length).map(list => mergeMeshes(list)),
+    occluders: occluderParts.filter(list => list.length).map(list => mergeMeshes(list)),
     groundTop: (x, z) => {
       const vx = toVoxel(x);
       const vz = toVoxel(z);
@@ -440,7 +445,7 @@ function buildingModel(building: Building, index: number): Placed {
   }
   if (building.kind === 'tower') waterTank(model, W - 12, H, 10);
   if (building.kind === 'works' && index === 0) chimney(model, 8, H, 8);
-  return { model, x, y: 1, z };
+  return { model, x, y: 1, z, occluder: true };
 }
 
 /**

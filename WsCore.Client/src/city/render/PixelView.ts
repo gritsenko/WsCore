@@ -64,6 +64,7 @@ export class PixelView {
       magFilter: THREE.NearestFilter,
       type: THREE.HalfFloatType,
       depthBuffer: true,
+      stencilBuffer: true, // the cars' silhouettes show only through buildings
     });
     this.blit = new THREE.ShaderMaterial({
       uniforms: {
