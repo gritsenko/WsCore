@@ -10,6 +10,10 @@ body {
   overflow: hidden;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 main,
 #viewport {
   position: absolute;
@@ -45,10 +49,12 @@ main,
   will-change: transform;
 }
 
-.district,
+.wallet,
+.order,
 .speed,
-.keyboard {
-  position: absolute;
+.damage,
+.keyboard,
+.toast {
   margin: 0;
   padding: 0.65rem 0.85rem;
   background: #141d1ded;
@@ -56,30 +62,204 @@ main,
   pointer-events: none;
 }
 
-.district {
+/* The left column: money and the order. */
+.column {
+  position: absolute;
   top: 0.85rem;
   left: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  width: min(15rem, calc(100% - 7.6rem));
+  pointer-events: none;
+}
+
+.wallet {
+  box-sizing: border-box;
+  max-width: 100%;
   border-left: 3px solid #efb653;
 }
 
-.district h1 {
-  margin: 0;
-  font-size: 1rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+#money {
+  display: block;
+  color: #efb653;
+  font-size: 1.45rem;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
 }
 
-.district p {
-  margin: 0.3rem 0 0;
+.wallet p {
+  margin: 0.35rem 0 0;
   color: #b7bfad;
+  font-size: 0.75rem;
+}
+
+#save-hint {
+  color: #e8c98a;
+}
+
+.order {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.55rem 0.7rem;
   font-size: 0.78rem;
 }
 
-.speed {
+.order-head {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.order-head strong {
+  flex: 1;
+  font-size: 0.85rem;
+}
+
+.order-pay {
+  color: #efb653;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Pixel icons, drawn with hard-edged gradients: a person, a parcel. */
+.order-icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  image-rendering: pixelated;
+}
+
+.order-icon:not([data-kind]) {
+  display: none;
+}
+
+.order-icon[data-kind='person'] {
+  background:
+    linear-gradient(#ffd45a, #ffd45a) 4px 0 / 4px 4px no-repeat,
+    linear-gradient(#ffd45a, #ffd45a) 1px 6px / 10px 6px no-repeat;
+}
+
+.order-icon[data-kind='parcel'] {
+  background:
+    linear-gradient(#6fc3ea, #6fc3ea) 5px 0 / 2px 12px no-repeat,
+    linear-gradient(#6fc3ea, #6fc3ea) 0 4px / 12px 2px no-repeat,
+    #c79a5e;
+}
+
+.order-timer {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.45rem;
+}
+
+/* The time left shrinks to the left; the dim part at the left end is past the tip window. */
+.order-bar {
+  position: relative;
+  flex: 1;
+  height: 8px;
+  background: #2a3536;
+  border: 1px solid #827350;
+}
+
+.order-bar u,
+.order-bar b {
+  position: absolute;
+  inset: 0 auto 0 0;
+}
+
+.order-bar u {
+  border-right: 2px solid #f2e7cb;
+  box-sizing: border-box;
+}
+
+.order-bar b {
+  background: #b7bfad;
+}
+
+.order[data-clock='tip'] .order-bar b {
+  background: #efb653;
+}
+
+.order-time {
+  min-width: 2.6rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.order[data-clock='tip'] .order-time {
+  color: #efb653;
+  font-weight: bold;
+}
+
+.order[data-clock='late'] .order-time {
+  color: #ff8d7a;
+}
+
+.order-note {
+  margin: 0.4rem 0 0;
+  color: #b7bfad;
+  font-size: 0.72rem;
+}
+
+.order-note:empty {
+  display: none;
+}
+
+button {
+  font: inherit;
+  color: #f2e7cb;
+  background: #26393a;
+  border: 1px solid #827350;
+  padding: 0.35rem 0.6rem;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+button:hover:not(:disabled) {
+  background: #35504f;
+}
+
+button:focus-visible {
+  outline: 2px solid #efb653;
+  outline-offset: 1px;
+}
+
+button:disabled {
+  color: #8c917f;
+  background: #1b2526;
+  border-color: #4d4a3b;
+  cursor: default;
+}
+
+.order-cancel {
+  margin-top: 0.5rem;
+  font-size: 0.72rem;
+}
+
+/* The right column: speed, the map, damage. */
+.gauges {
+  position: absolute;
   top: 0.85rem;
   right: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.4rem;
+  width: 74px;
+  pointer-events: none;
+}
+
+.speed {
+  padding: 0.5rem 0.45rem;
   text-align: right;
-  min-width: 3.8rem;
 }
 
 .speed output {
@@ -95,9 +275,379 @@ main,
   font-size: 0.75rem;
 }
 
+.minimap {
+  display: block;
+  width: 72px;
+  height: 72px;
+  background: #141d1ded;
+  border: 1px solid #827350;
+  image-rendering: pixelated;
+}
+
+.damage {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.25rem 0.3rem;
+  padding: 0.35rem 0.4rem;
+  font-size: 0.68rem;
+}
+
+.damage i {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  height: 6px;
+  background: #2a3536;
+}
+
+.damage b {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: #7fc46a;
+}
+
+.damage output {
+  font-variant-numeric: tabular-nums;
+}
+
+.damage[data-level='worn'] b {
+  background: #efb653;
+}
+
+.damage[data-level='bad'] b {
+  background: #e2573f;
+}
+
+.damage[data-level='bad'] output {
+  color: #ff8d7a;
+}
+
 .keyboard {
+  position: absolute;
   bottom: 0.85rem;
   left: 0.85rem;
+}
+
+/* Marker labels: the fare over a free order, «Сюда» over the destination. */
+.marker-tag {
+  border-color: #ffd45a;
+  color: #ffd45a;
+  font-weight: bold;
+}
+
+.marker-parcel {
+  border-color: #6fc3ea;
+  color: #6fc3ea;
+}
+
+.marker-destination {
+  border-color: #7dff8a;
+  color: #141d1d;
+  background: #7dff8a;
+}
+
+/* The arrow at the edge of the screen. */
+.arrow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.arrow i {
+  position: absolute;
+  left: -14px;
+  top: -11px;
+  width: 0;
+  height: 0;
+  border: 11px solid transparent;
+  border-left: 18px solid #ffd45a;
+  border-right-width: 0;
+  transform-origin: 14px 11px;
+  filter: drop-shadow(0 0 0 #141d1d) drop-shadow(1px 1px 0 #141d1d) drop-shadow(-1px -1px 0 #141d1d);
+}
+
+.arrow span {
+  position: absolute;
+  top: 16px;
+  left: 0;
+  translate: -50% 0;
+  padding: 0 0.3rem;
+  background: #141d1ded;
+  border: 1px solid #827350;
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+
+.arrow[data-own] i {
+  border-left-color: #7dff8a;
+}
+
+.arrow[data-own] span {
+  border-color: #7dff8a;
+}
+
+/* Messages: above the hint and the touch buttons, in the middle. */
+.messages {
+  position: absolute;
+  left: 50%;
+  bottom: 3.6rem;
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  width: max-content;
+  max-width: calc(100% - 1.2rem);
+  pointer-events: none;
+  z-index: 3;
+}
+
+#toasts {
+  display: contents;
+}
+
+.toast {
+  padding: 0.4rem 0.7rem;
+  font-size: 0.8rem;
+  text-align: center;
+  border-left-width: 3px;
+}
+
+.toast-good {
+  border-color: #7fc46a;
+  color: #c9f0b8;
+}
+
+.toast-bad {
+  border-color: #e2573f;
+  color: #ffc2b5;
+}
+
+/* The garage. */
+.garage {
+  position: absolute;
+  left: 50%;
+  bottom: 0.85rem;
+  translate: -50% 0;
+  box-sizing: border-box;
+  width: min(44rem, calc(100% - 1.7rem));
+  max-height: calc(100% - 1.7rem);
+  overflow-y: auto;
+  padding: 0.7rem 0.85rem 0.8rem;
+  background: #141d1df5;
+  border: 1px solid #827350;
+  border-top: 3px solid #6fc3ea;
+  z-index: 2;
+}
+
+.garage-head {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.garage-head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 1rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.garage-money {
+  color: #efb653;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.garage-cars {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.6rem;
+  margin: 0.7rem 0;
+}
+
+.car-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.55rem 0.6rem;
+  background: #1b2728;
+  border: 1px solid #4d4a3b;
+  font-size: 0.74rem;
+}
+
+.car-card[data-state='selected'] {
+  border-color: #efb653;
+}
+
+.car-sprite {
+  align-self: center;
+  image-rendering: pixelated;
+}
+
+.car-card h3 {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.car-card p {
+  margin: 0;
+  color: #b7bfad;
+}
+
+.car-perk {
+  min-height: 1em;
+}
+
+.car-stats {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0.1rem 0;
+}
+
+.car-stats div {
+  display: grid;
+  grid-template-columns: 6.2em 1fr;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.car-stats dt {
+  color: #b7bfad;
+}
+
+/* A bar of blocks: the fill is cut into eight by hard-edged stripes. */
+.car-stats dd {
+  position: relative;
+  margin: 0;
+  height: 7px;
+  background: #2a3536;
+}
+
+.car-stats dd i {
+  display: block;
+  height: 100%;
+  background: #efb653;
+}
+
+.car-stats dd::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0 calc(12.5% - 1px),
+    #1b2728 calc(12.5% - 1px) 12.5%
+  );
+}
+
+.car-damage {
+  min-height: 1em;
+}
+
+.car-damage[data-level='worn'] {
+  color: #efb653;
+}
+
+.car-damage[data-level='bad'] {
+  color: #ff8d7a;
+}
+
+.car-action {
+  margin-top: auto;
+}
+
+.car-action[data-kind='selected']:disabled {
+  color: #efb653;
+  border-color: #efb653;
+}
+
+.car-action[data-kind='buy']:not(:disabled),
+.garage-repair:not(:disabled) {
+  background: #3d5a2c;
+}
+
+.car-action[data-kind='buy']:not(:disabled):hover,
+.garage-repair:not(:disabled):hover {
+  background: #4f7339;
+}
+
+.garage-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+main[data-garage] .keyboard {
+  display: none;
+}
+
+/* With the garage open the messages move up, clear of it. */
+main[data-garage] .messages {
+  bottom: auto;
+  top: 0.85rem;
+}
+
+@media (max-width: 640px) {
+  .wallet,
+  .order {
+    padding: 0.45rem 0.55rem;
+  }
+
+  #money {
+    font-size: 1.2rem;
+  }
+
+  /* On phones the garage is a sheet over the whole game. */
+  .garage {
+    inset: 0;
+    translate: none;
+    width: auto;
+    max-height: none;
+    border-width: 0;
+    border-top-width: 3px;
+    background: #141d1d;
+  }
+
+  .garage-cars {
+    grid-template-columns: 1fr;
+  }
+
+  .car-card {
+    display: grid;
+    grid-template-columns: 5.5rem 1fr;
+    column-gap: 0.7rem;
+  }
+
+  .car-sprite {
+    grid-row: 1 / span 3;
+    align-self: center;
+    justify-self: center;
+  }
+
+  .car-stats,
+  .car-damage,
+  .car-action {
+    grid-column: 1 / -1;
+  }
+
+  .garage-foot button {
+    width: 100%;
+  }
+
+  main[data-garage] .touch {
+    display: none;
+  }
+
+  main[data-garage] .messages {
+    top: auto;
+    bottom: 0.6rem;
+  }
 }
 
 .touch {
@@ -129,9 +679,14 @@ main,
     border: 1px solid #827350;
     background: #141d1ded;
     color: #f2e7cb;
+    padding: 0;
     font: bold 1.1rem monospace;
     pointer-events: auto;
     touch-action: none;
+  }
+
+  .messages {
+    bottom: 4.4rem;
   }
 
   .touch button[data-held] {

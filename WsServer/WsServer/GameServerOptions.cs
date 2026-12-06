@@ -251,6 +251,9 @@ public class GameServerOptions
     /// <summary>One session is never credited more than this (a tab left focused and idle).</summary>
     public double GamePlayMaxSessionHours { get; set; } = 6;
 
+    /// <summary>Voxel City: the seed of its traffic, pedestrians and orders (0 = a random one per run; tests fix it).</summary>
+    public int CitySeed { get; set; }
+
     /// <summary>A session without a heartbeat this long is closed (the client went quiet).</summary>
     public double GamePlaySessionTimeoutSeconds { get; set; } = 90;
 

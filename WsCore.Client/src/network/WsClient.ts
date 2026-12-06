@@ -46,7 +46,10 @@ import type { LeaderboardResultEvent } from './protocol/LeaderboardResultEvent';
 import type { LeaderboardChangedEvent } from './protocol/LeaderboardChangedEvent';
 import type { CitySnapshotEvent } from './protocol/CitySnapshotEvent';
 import type { CityTimedSnapshotEvent } from './protocol/CityTimedSnapshotEvent';
-import { cityTimedSnapshotsFlag } from '../city/CityBridge';
+import type { CityFrameEvent } from './protocol/CityFrameEvent';
+import type { CityProfileEvent } from './protocol/CityProfileEvent';
+import type { CityNoticeEvent } from './protocol/CityNoticeEvent';
+import { cityFrameFlag, cityTimedSnapshotsFlag, type CityState } from '../city/CityBridge';
 import {
   ChannelAdmin,
   ChannelPermissions,
@@ -108,6 +111,7 @@ export default class WsClient<T extends IPlayer = IPlayer> extends WsConnection<
   now: () => number = () => performance.now();
   private readonly tickIncluded = new Set<number>();
   private cityTimingSupported = false;
+  private cityFramesSupported = false;
   private lastCityTimingProbe = -Infinity;
 
   // Room-aware properties
@@ -177,6 +181,7 @@ export default class WsClient<T extends IPlayer = IPlayer> extends WsConnection<
     // the server assigns a new clientId and knows nothing about the previous one.
     this.resetSession();
     this.cityTimingSupported = false;
+    this.cityFramesSupported = false;
     this.lastCityTimingProbe = -Infinity;
 
     this.clientId = msg.clientId;
@@ -479,19 +484,33 @@ export default class WsClient<T extends IPlayer = IPlayer> extends WsConnection<
   }
 
   override sendCityDriveRequest(gameId: string, keys: number): void {
-    if (this.cityTimingSupported) {
-      super.sendCityDriveRequest(gameId, keys | cityTimedSnapshotsFlag);
+    const newest = keys | cityTimedSnapshotsFlag | cityFrameFlag;
+    if (this.cityFramesSupported) {
+      super.sendCityDriveRequest(gameId, newest);
       return;
     }
 
-    // Older servers ignore the capability bit. Send regular input until a timed
-    // snapshot confirms support, including when the portal is cached across a rollback.
+    // A server drops a request carrying a flag it does not know, so until it answers in the
+    // newest format the plain request goes too, with a probe for the newer formats every
+    // 500 ms (the flags stick on the server). This also covers a portal page kept open
+    // across a server rollback.
     const now = this.now();
     if (now - this.lastCityTimingProbe >= 500) {
       this.lastCityTimingProbe = now;
-      super.sendCityDriveRequest(gameId, keys | cityTimedSnapshotsFlag);
+      super.sendCityDriveRequest(gameId, newest);
+      // A server that knows 32 but not 64 drops the probe above whole: probe 32 alone too.
+      if (!this.cityTimingSupported)
+        super.sendCityDriveRequest(gameId, keys | cityTimedSnapshotsFlag);
     }
-    super.sendCityDriveRequest(gameId, keys);
+    super.sendCityDriveRequest(
+      gameId,
+      this.cityTimingSupported ? keys | cityTimedSnapshotsFlag : keys
+    );
+  }
+
+  /** A Voxel City garage / order action (CityAction). */
+  sendCityAction(gameId: string, action: number, arg: number): void {
+    this.sendCityActionRequest(gameId, action, arg);
   }
 
   override onCitySnapshotEvent(msg: CitySnapshotEvent): void {
@@ -501,6 +520,83 @@ export default class WsClient<T extends IPlayer = IPlayer> extends WsConnection<
   override onCityTimedSnapshotEvent(msg: CityTimedSnapshotEvent): void {
     this.cityTimingSupported = true;
     this.emitCitySnapshot(msg, msg.serverTimeMs);
+  }
+
+  override onCityFrameEvent(msg: CityFrameEvent): void {
+    this.cityTimingSupported = this.cityFramesSupported = true;
+    const state: CityState = {
+      clientId: this.clientId,
+      serverTimeMs: msg.serverTimeMs,
+      cars: (msg.cars ?? []).flatMap(c =>
+        c
+          ? [
+              {
+                clientId: c.clientId,
+                name: c.name,
+                x: c.x,
+                z: c.z,
+                heading: c.heading,
+                speed: c.speed,
+                color: c.color,
+                model: c.model,
+                damage: c.damage,
+                cargo: c.cargo,
+              },
+            ]
+          : []
+      ),
+      traffic: (msg.traffic ?? []).flatMap(n =>
+        n
+          ? [
+              {
+                id: n.id,
+                x: n.x,
+                z: n.z,
+                heading: n.heading,
+                speed: n.speed,
+                color: n.color,
+                ghost: n.ghost,
+              },
+            ]
+          : []
+      ),
+      walkers: (msg.walkers ?? []).flatMap(w =>
+        w ? [{ id: w.id, x: w.x, z: w.z, heading: w.heading, state: w.state, look: w.look }] : []
+      ),
+      orders: (msg.orders ?? []).flatMap(o =>
+        o ? [{ id: o.id, kind: o.kind, x: o.x, z: o.z, reward: o.reward }] : []
+      ),
+    };
+    this.emitter.emit('citySnapshot', msg.gameId ?? '', state);
+  }
+
+  override onCityProfileEvent(msg: CityProfileEvent): void {
+    this.emitter.emit('cityProfile', msg.gameId ?? '', {
+      money: msg.money,
+      ownedCars: msg.ownedCars,
+      selectedCar: msg.selectedCar,
+      damage: [...(msg.damage ?? [])],
+      saved: msg.saved,
+      orderId: msg.orderId,
+      orderKind: msg.orderKind,
+      orderX: msg.orderX,
+      orderZ: msg.orderZ,
+      orderReward: msg.orderReward,
+      orderDeadlineMs: msg.orderDeadlineMs,
+      orderTipMs: msg.orderTipMs,
+      quality: msg.quality,
+      streak: msg.streak,
+      deliveries: msg.deliveries,
+      cooldownUntilMs: msg.cooldownUntilMs,
+    });
+  }
+
+  override onCityNoticeEvent(msg: CityNoticeEvent): void {
+    this.emitter.emit('cityNotice', msg.gameId ?? '', {
+      kind: msg.kind,
+      amount: msg.amount,
+      arg: msg.arg,
+    });
   }
 
   private emitCitySnapshot(

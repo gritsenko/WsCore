@@ -262,5 +262,9 @@ public sealed class UserDirectory
         foreach (var keyHash in victim.KeyHashes)
             _byKeyHash.Remove(keyHash);
         _storage.DeleteUser(victim.Id);
+        Removed?.Invoke(victim.Id);
     }
+
+    /// <summary>A guest was forgotten (the id is gone for good): whatever is kept per user goes too.</summary>
+    public event Action<uint>? Removed;
 }

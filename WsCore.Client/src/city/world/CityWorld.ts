@@ -336,6 +336,9 @@ function roadMark(
   const crossing = nearest(cityMap.roadCenters, along);
   const fromCrossing = Math.abs(along - crossing);
 
+  // The garage pad: a marked box with «ГАРАЖ» on the asphalt, in place of the rank's bays.
+  const pad = garageMark(x, z);
+  if (pad !== null) return pad ? M.LineGarage : patch;
   // The taxi rank in front of the depot: a yellow box with a bay per car.
   if (!onX && Math.abs(z - 47.5) < 5.6 && x > -42 && x < -1.4) {
     const edge = Math.abs(z - 47.5) > 5.3 || x < -41.7 || x > -1.7;
@@ -350,6 +353,38 @@ function roadMark(
   if (a < 0.25 && ((along % 4) + 4) % 4 < 2) return M.LineYellow;
   if (a >= half - 0.75 && a < half - 0.5) return M.LineWhite;
   return patch;
+}
+
+/**
+ * Where the car stands to use the garage (the server's zone; part of it is the sidewalk).
+ * Only painted — nothing here changes collisions.
+ */
+export const garageZone = { minX: -25, maxX: -7, minZ: 41, maxZ: 47 } as const;
+
+const garageText = 'ГАРАЖ';
+const garageGlyph = 0.5;
+
+/** The garage pad's paint at a road point: true = marking, false = bare, null = not the pad. */
+function garageMark(x: number, z: number): boolean | null {
+  const { minX, maxX, maxZ } = garageZone;
+  const minZ = 42; // the road's edge: the zone's first metre is the sidewalk
+  if (x < minX || x >= maxX || z < minZ || z >= maxZ) return null;
+  const edge = 0.25;
+  if (x < minX + edge || x >= maxX - edge || z >= maxZ - edge) return true;
+  // The letters read from the camera's side: along +x, their tops towards -z.
+  const columns = [...garageText].reduce((sum, letter) => sum + glyphs[letter][0].length + 1, -1);
+  const left = (minX + maxX) / 2 - (columns * garageGlyph) / 2;
+  const top = (minZ + maxZ) / 2 - (5 * garageGlyph) / 2;
+  const row = Math.floor((z - top) / garageGlyph);
+  let column = Math.floor((x - left) / garageGlyph);
+  if (row < 0 || row >= 5 || column < 0) return false;
+  for (const letter of garageText) {
+    const glyph = glyphs[letter];
+    if (column < glyph[0].length) return glyph[row][column] === '1';
+    column -= glyph[0].length + 1;
+    if (column < 0) return false;
+  }
+  return false;
 }
 
 function lampFacing(prop: Prop): number {
@@ -539,6 +574,9 @@ const glyphs: Record<string, string[]> = {
   К: ['101', '110', '100', '110', '101'],
   С: ['111', '100', '100', '100', '111'],
   И: ['1001', '1001', '1011', '1101', '1001'],
+  Г: ['111', '100', '100', '100', '100'],
+  Р: ['110', '101', '110', '100', '100'],
+  Ж: ['10101', '10101', '01110', '10101', '10101'],
 };
 
 /** A rooftop sign over the depot's doors: "ТАКСИ" in raised black letters on yellow. */

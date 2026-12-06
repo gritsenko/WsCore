@@ -61,6 +61,13 @@ export enum M {
   Taillight,
   TaxiSign,
   CheckerBlack,
+  // Damage: scorched paint, cracked glass, a dead lamp.
+  CarScorch,
+  CarGlassCracked,
+  LampDead,
+  Spoiler,
+  /** The garage pad's marking on the asphalt. */
+  LineGarage,
   Count,
 }
 
@@ -136,6 +143,11 @@ const colors: Partial<Record<M, VoxelMaterial>> = {
   [M.Taillight]: material(0xe8322b, 0, 0.7),
   [M.TaxiSign]: material(0xfff0b0, 0, 0.6),
   [M.CheckerBlack]: material(0x1f2024, 0.02),
+  [M.CarScorch]: material(0x2b2a2a, 0.08),
+  [M.CarGlassCracked]: material(0x8fa3ad, 0.1),
+  [M.LampDead]: material(0x55504a, 0.03),
+  [M.Spoiler]: material(0x24262a, 0.02),
+  [M.LineGarage]: material(0x6fc3ea, 0.04),
 };
 
 export function cityPalette(body = 0xf2b632): Palette {

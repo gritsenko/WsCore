@@ -31,7 +31,7 @@ import { CommunicationMode } from '../network/rooms/CommunicationMode';
 import UpdateChecker from '../utils/UpdateChecker';
 import PortalUI, { PortalCard } from '../portal/PortalUI';
 import GameHost from '../portal/GameHost';
-import { citySlug } from '../city/CityBridge';
+import { citySlug, type CityProfile } from '../city/CityBridge';
 import { newSessionId } from '../portal/PlaySession';
 import { LeaderboardError } from '../portal/JamBridge';
 import {
@@ -223,6 +223,8 @@ export default class LobbyState {
   private portalDrawn = '';
   /** The game being played (we are in its room). */
   private host: GameHost | null = null;
+  /** The latest Voxel City profile per game (only sent on changes, so a new GameHost needs it). */
+  private readonly cityProfiles = new Map<string, CityProfile>();
   /** A game page opened before the catalog arrived: its view is reported once it does. */
   private pendingView: { slug: string; source: ViewSource } | null = null;
   /** The leaderboards of the game whose page is shown (null view = loading). */
@@ -314,6 +316,14 @@ export default class LobbyState {
       this.client.on('roomJoined', roomId => this.handleRoomJoined(roomId)),
       this.client.on('citySnapshot', (gameId, state) => {
         if (this.host?.game.id === gameId) this.host.updateCity(state);
+      }),
+      this.client.on('cityProfile', (gameId, profile) => {
+        // Kept for a GameHost made later (a restart): the server sends it only on changes.
+        this.cityProfiles.set(gameId, profile);
+        if (this.host?.game.id === gameId) this.host.updateCityProfile(profile);
+      }),
+      this.client.on('cityNotice', (gameId, notice) => {
+        if (this.host?.game.id === gameId) this.host.cityNotice(notice);
       }),
       this.client.on('roomJoinFailed', (roomId, error) => this.handleJoinFailed(roomId, error)),
       this.client.on('playerName', (id, name) => this.handlePlayerName(id, name)),
@@ -1337,9 +1347,15 @@ export default class LobbyState {
         game.slug === citySlug
           ? keys => this.client.sendCityDriveRequest(game.id, keys)
           : undefined,
+      cityAction:
+        game.slug === citySlug
+          ? (action, arg) => this.client.sendCityAction(game.id, action, arg)
+          : undefined,
       play: this.playReporter(game),
       leaderboard: (op, board, args) => this.leaderboardCall(game, op, board, args),
     });
+    const cityProfile = this.cityProfiles.get(game.id);
+    if (cityProfile && game.slug === citySlug) this.host.updateCityProfile(cityProfile);
     this.scoreNoticeShown = false;
     this.ui.setGameStage(this.host.element);
     this.closePortal(false);

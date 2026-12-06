@@ -1,3 +1,4 @@
+import carRules from '../../../WsServer/WsServer/Games/City/Cars.json';
 import { DriveKey } from './CityBridge';
 
 /** The server's tick (GameServerOptions.TickIntervalMs = 33). */
@@ -16,6 +17,39 @@ const offsetFade = 6;
 const tickMs = simStep * 1000;
 /** Corrections bigger than this are shown at once rather than slid over. */
 const snapDistance = 4;
+
+/** One car of Cars.json — the same numbers the server drives with. */
+export interface CarSpec {
+  id: number;
+  name: string;
+  price: number;
+  maxSpeed: number;
+  reverseSpeed: number;
+  acceleration: number;
+  turn: number;
+  durability: number;
+  repairPerPercent: number;
+  passengerRate: number;
+  parcelRate: number;
+}
+
+export const carSpecs: readonly CarSpec[] = carRules.cars;
+/** The spec of a car model; an unknown model (a newer server) drives as the taxi. */
+export const carSpec = (model?: number): CarSpec => carSpecs[model ?? 0] ?? carSpecs[0];
+/** An impact softer than this does no damage. */
+export const harmlessImpact = 6;
+
+/** The damage, in whole percent, one impact does to a car (the server's rule). */
+export function impactDamage(impact: number, spec: CarSpec = carSpecs[0]): number {
+  return Math.min(18, Math.floor((Math.max(0, impact - harmlessImpact) * 1.2) / spec.durability));
+}
+
+/** Top forward speed of a car with this much damage (whole percent). */
+export function topSpeed(spec: CarSpec, damage: number): number {
+  return damage >= 100
+    ? carRules.wreckedSpeed
+    : spec.maxSpeed * (1 - carRules.damageSpeedLoss * (damage / 100));
+}
 
 export interface CarState {
   x: number;
@@ -38,21 +72,36 @@ const tau = Math.PI * 2;
 const wrap = (angle: number) => angle - tau * Math.round(angle / tau);
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-/** One simulation step, the same rules as the server's CityDriving.Step. */
-export function stepCar(car: CarState, keys: number, dt: number, collision: Collision): void {
+/**
+ * One simulation step, the same rules as the server's CityDriving.Step.
+ * @param damage whole percent 0..100
+ * @returns the impact: 0 for a free move, the speed lost by a slide, the whole speed
+ *   when the car was stopped.
+ */
+export function stepCar(
+  car: CarState,
+  keys: number,
+  dt: number,
+  collision: Collision,
+  spec: CarSpec = carSpecs[0],
+  damage = 0
+): number {
   const throttle = (keys & DriveKey.Forward ? 1 : 0) - (keys & DriveKey.Reverse ? 1 : 0);
   const steer = (keys & DriveKey.Right ? 1 : 0) - (keys & DriveKey.Left ? 1 : 0);
   const handbrake = (keys & DriveKey.Handbrake) !== 0;
-  let target = throttle > 0 ? 31 : throttle < 0 ? -12 : 0;
-  let acceleration = throttle === 0 ? 8 : 23;
+  const forwardMax = topSpeed(spec, damage);
+  const reverseMax = Math.min(spec.reverseSpeed, forwardMax);
+  let target = throttle > 0 ? forwardMax : throttle < 0 ? -reverseMax : 0;
+  let acceleration = throttle === 0 ? carRules.coast : spec.acceleration;
   if (handbrake) {
     target = 0;
-    acceleration = 31;
+    acceleration = carRules.handbrake.deceleration;
   }
   car.speed += clamp(target - car.speed, -acceleration * dt, acceleration * dt);
   const grip = clamp(Math.abs(car.speed) / 5, throttle === 0 ? 0 : 0.3, 1);
-  const turn = handbrake ? 3.2 : 2.15;
+  const turn = handbrake ? carRules.handbrake.turn : spec.turn;
   car.heading = wrap(car.heading + steer * turn * grip * Math.sign(car.speed) * dt);
+  const v = Math.abs(car.speed);
   const travel = car.speed * dt;
   const x = car.x + Math.sin(car.heading) * travel;
   const z = car.z - Math.cos(car.heading) * travel;
@@ -69,15 +118,20 @@ export function stepCar(car: CarState, keys: number, dt: number, collision: Coll
   if (allowed(x, z)) {
     car.x = x;
     car.z = z;
-  } else if (Math.abs(x - car.x) > slideShare * Math.abs(travel) && allowed(x, car.z)) {
+    return 0;
+  }
+  if (Math.abs(x - car.x) > slideShare * Math.abs(travel) && allowed(x, car.z)) {
     car.x = x;
     car.speed *= slideKeep;
-  } else if (Math.abs(z - car.z) > slideShare * Math.abs(travel) && allowed(car.x, z)) {
+    return v * (1 - slideKeep);
+  }
+  if (Math.abs(z - car.z) > slideShare * Math.abs(travel) && allowed(car.x, z)) {
     car.z = z;
     car.speed *= slideKeep;
-  } else {
-    car.speed = 0;
+    return v * (1 - slideKeep);
   }
+  car.speed = 0;
+  return v;
 }
 
 /** The district's static collision, as on the server: the limit and every box. */
@@ -91,6 +145,12 @@ export function mapCollision(limit: number, obstacles: readonly Obstacle[]): Col
     }
     return depth;
   };
+}
+
+/** The part of a frame's driver state the physics depends on. */
+export interface CarCondition {
+  model?: number;
+  damage?: number;
 }
 
 const copy = (from: CarState, to: CarState) => {
@@ -133,11 +193,32 @@ export class PredictedCar {
   private collision: Collision = () => -Infinity;
   /** What is drawn minus what is simulated, fading to zero. */
   private readonly offset = { x: 0, z: 0, heading: 0 };
+  private spec: CarSpec = carSpecs[0];
+  private damage = 0;
+  private impact = 0;
 
-  constructor(start: CarState) {
-    this.state = { ...start };
-    this.previous = { ...start };
-    this.history = [{ ...start, step: 0, keys: 0 }];
+  /** @param start may carry the car's model and damage, as a frame's driver state does. */
+  constructor(start: CarState & CarCondition) {
+    this.state = { x: start.x, z: start.z, heading: start.heading, speed: start.speed };
+    this.previous = { ...this.state };
+    this.history = [{ ...this.state, step: 0, keys: 0 }];
+    this.setCar(start.model, start.damage);
+  }
+
+  /** Which car is driven and how damaged it is: what the server's physics uses. */
+  setCar(model?: number, damage?: number): void {
+    this.spec = carSpec(model);
+    this.damage = clamp(Math.round(damage ?? 0), 0, 100);
+  }
+
+  /**
+   * The hardest impact the local simulation has seen since the last call (replays of the
+   * past don't count): lets the page react to a crash before the server tells of it.
+   */
+  takeImpact(): number {
+    const impact = this.impact;
+    this.impact = 0;
+    return impact;
   }
 
   advance(seconds: number, keys: number, collision: Collision): void {
@@ -147,7 +228,8 @@ export class PredictedCar {
     while (this.accumulator >= simStep) {
       this.accumulator -= simStep;
       copy(this.state, this.previous);
-      stepCar(this.state, keys, simStep, collision);
+      const impact = stepCar(this.state, keys, simStep, collision, this.spec, this.damage);
+      this.impact = Math.max(this.impact, impact);
       this.history.push({ ...this.state, step: ++this.step, keys });
       if (this.history.length > historySteps) this.history.shift();
     }
@@ -167,10 +249,20 @@ export class PredictedCar {
   }
 
   /**
+   * @param update the server's state of the car; its `model` and `damage` (when the frame
+   *   has them) are what the steps since are driven again with.
    * @param serverTimeMs the snapshot's simulation time: with it a snapshot that arrived late
    *   (a burst after a stall) still lands on its own step.
    */
-  reconcile(server: CarState, serverTimeMs?: number): void {
+  reconcile(update: CarState & CarCondition, serverTimeMs?: number): void {
+    const server: CarState = {
+      x: update.x,
+      z: update.z,
+      heading: update.heading,
+      speed: update.speed,
+    };
+    if (update.model !== undefined || update.damage !== undefined)
+      this.setCar(update.model, update.damage);
     const clock =
       serverTimeMs !== undefined && Number.isFinite(serverTimeMs)
         ? serverTimeMs / tickMs
@@ -209,7 +301,7 @@ export class PredictedCar {
       for (let i = base + 1; i < this.history.length; i++) {
         copy(replay, previous);
         const { step, keys } = this.history[i];
-        stepCar(replay, keys, simStep, this.collision);
+        stepCar(replay, keys, simStep, this.collision, this.spec, this.damage);
         this.history[i] = { ...replay, step, keys };
       }
       copy(replay, this.state);

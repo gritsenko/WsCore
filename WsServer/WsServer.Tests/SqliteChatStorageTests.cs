@@ -585,6 +585,55 @@ public class SqliteChatStorageTests
     }
 
     [Fact]
+    public void AChatArtDatabase_IsMigratedToVoxelCity_AndKeepsItsPlayers()
+    {
+        using var db = new TempDatabase();
+        using (var storage = Open(db.Path))
+        {
+            storage.Load(10);
+            storage.SaveUser(new StoredUser(7, "Ann", 1000)); // a guest last seen long ago
+            storage.SaveUser(new StoredUser(9, "Bob", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+            storage.FlushAsync().Wait();
+        }
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db.Path};Pooling=False"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DROP TABLE city_players; PRAGMA user_version = 10;";
+            cmd.ExecuteNonQuery();
+        }
+        var ann = new StoredCityPlayer(7, Money: 1234, Owned: 5, Selected: 2, Damage0: 10, Damage1: 0, Damage2: 100,
+            Deliveries: 42, Earned: 5_000_000_000);
+        using (var migrated = Open(db.Path))
+        {
+            var snapshot = migrated.Load(10);
+            Assert.Empty(snapshot.CityPlayers);
+            Assert.Equal(2, snapshot.Users.Count);
+            var bob = new StoredCityPlayer(9, 5, 1, 0, 0, 0, 0, 1, 5);
+            migrated.SaveCityPlayer(ann with { Money = 1 });
+            migrated.SaveCityPlayer(ann); // the latest replaces
+            migrated.SaveCityPlayer(bob);
+            // Nobody's: a save that arrives after its user was removed must not leave a row.
+            migrated.SaveCityPlayer(bob with { UserId = 8 });
+            migrated.FlushAsync().Wait();
+        }
+        using (var reopened = Open(db.Path))
+        {
+            Assert.Equal([ann, new StoredCityPlayer(9, 5, 1, 0, 0, 0, 0, 1, 5)],
+                reopened.Load(10).CityPlayers.OrderBy(p => p.UserId));
+            // A removed user takes the progress along, and a late save does not bring it back.
+            reopened.DeleteUser(9);
+            reopened.SaveCityPlayer(new StoredCityPlayer(9, 5, 1, 0, 0, 0, 0, 1, 5));
+            reopened.FlushAsync().Wait();
+        }
+        using (var afterDelete = Open(db.Path))
+            Assert.Equal([ann], afterDelete.Load(10).CityPlayers);
+        // …and so does retention, for a guest long gone.
+        using var pruned = Open(db.Path, userRetentionDays: 30);
+        Assert.Empty(pruned.Load(10).CityPlayers);
+    }
+
+    [Fact]
     public void Factory_WithoutAPath_OrWithAnUnusablePath_RunsWithoutPersistence()
     {
         using var none = ChatStorageFactory.Create(new GameServerOptions(), NullLogger.Instance);

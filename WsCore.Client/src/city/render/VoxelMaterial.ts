@@ -17,8 +17,9 @@ export function voxelGeometry(mesh: MeshData): THREE.BufferGeometry {
  * Lit, shadowed voxels. Colours come from the vertices (AO is baked in); each voxel's
  * brightness is nudged by a hash of its cell, so surfaces read as many little cubes.
  */
-export function voxelMaterial(occluder = false): THREE.MeshLambertMaterial {
+export function voxelMaterial(occluder = false, checkered = false): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  material.customProgramCacheKey = () => (checkered ? 'voxel-checkered' : 'voxel');
   // The visible surface leaves its kind in the stencil (whatever passes the depth test
   // last is what is seen): 1 = something that can hide a car, 0 = trees, lamps, ground…
   material.stencilWrite = true;
@@ -51,6 +52,11 @@ export function voxelMaterial(occluder = false): THREE.MeshLambertMaterial {
          }`
       )
       .replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+         ${checkered ? checkerDiscard : ''}`
+      )
+      .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
          diffuseColor.rgb *= 1.0 + (cellNoise(floor(vCell + 0.001)) - 0.5) * 2.0 * vSurface.x;`
@@ -65,6 +71,44 @@ export function voxelMaterial(occluder = false): THREE.MeshLambertMaterial {
 }
 
 const stencilOccluder = 1;
+/** Every other pixel of the low-resolution picture is left out: see-through without blending. */
+const checkerDiscard =
+  'if (mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) > 0.5) discard;';
+
+/**
+ * A "ghost" (a traffic car the server let pass through things): the same lit voxels with
+ * every other pixel left out — pixel art's see-through, where alpha would blur.
+ */
+export function ghostMaterial(): THREE.MeshLambertMaterial {
+  return voxelMaterial(false, true);
+}
+
+/**
+ * A pillar of light over a marker: one flat colour, every other pixel left out, fading out
+ * towards its top in dither steps. It hides nothing (no depth written).
+ * The geometry needs `uv.y` running 0 (bottom) → 1 (top), as a BoxGeometry's sides have.
+ */
+export function beamMaterial(color: number): THREE.MeshBasicMaterial {
+  const material = new THREE.MeshBasicMaterial({ color, depthWrite: false });
+  material.customProgramCacheKey = () => 'beam';
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vRise;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRise = uv.y;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vRise;')
+      .replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+         vec2 pixel = floor(gl_FragCoord.xy);
+         if (mod(pixel.x + pixel.y, 2.0) > 0.5) discard;
+         // Higher up, whole pixel rows drop out as well: 1 of 2, then 3 of 4.
+         if (vRise > 0.6 && mod(pixel.y, 4.0) > 1.5) discard;
+         if (vRise > 0.82 && mod(pixel.y, 8.0) > 1.5) discard;`
+      );
+  };
+  return material;
+}
 
 /**
  * Cars seen through whatever hides them: a dotted silhouette, drawn only where occluded —
@@ -86,7 +130,7 @@ export function xrayMaterial(color: number): THREE.MeshBasicMaterial {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <clipping_planes_fragment>',
       `#include <clipping_planes_fragment>
-       if (mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) > 0.5) discard;`
+       ${checkerDiscard}`
     );
   };
   return material;

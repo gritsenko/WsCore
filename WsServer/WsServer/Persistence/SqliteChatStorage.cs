@@ -60,6 +60,7 @@ public sealed class SqliteChatStorage : IChatStorage
     private sealed record DeleteLeaderboardOp(long BoardId) : Op;
     private sealed record SaveLeaderboardEntryOp(StoredLeaderboardEntry Entry) : Op;
     private sealed record DeleteLeaderboardEntriesOp(long BoardId) : Op;
+    private sealed record SaveCityPlayerOp(StoredCityPlayer Player) : Op;
     private sealed record SavePlaySessionOp(StoredPlaySession Session) : Op;
     private sealed record AppendPlayEventsOp(IReadOnlyList<StoredPlayEvent> Events) : Op;
     private sealed record AppendGameHitOp(StoredGameHit Hit) : Op;
@@ -169,7 +170,8 @@ public sealed class SqliteChatStorage : IChatStorage
     //   8 — leaderboards: leaderboards, leaderboard_entries, users.leaderboard_hidden.
     //   9 — game media: game_media (covers, headers, screenshots; the files are on disk).
     //  10 — ASCII art in chat: messages.art_id (a catalog id; '' = a text message).
-    private const int SchemaVersion = 10;
+    //  11 — Voxel City: city_players (a user's money, cars and their damage).
+    private const int SchemaVersion = 11;
 
     private void MigrateUsers()
     {
@@ -371,6 +373,22 @@ public sealed class SqliteChatStorage : IChatStorage
         }
         if (version < 10 && !HasColumn("messages", "art_id"))
             Execute("ALTER TABLE messages ADD COLUMN art_id TEXT NOT NULL DEFAULT '';");
+        if (version < 11)
+        {
+            Execute("""
+                CREATE TABLE IF NOT EXISTS city_players(
+                    user_id    INTEGER PRIMARY KEY,
+                    money      INTEGER NOT NULL DEFAULT 0,
+                    owned      INTEGER NOT NULL DEFAULT 1,
+                    selected   INTEGER NOT NULL DEFAULT 0,
+                    damage0    INTEGER NOT NULL DEFAULT 0,
+                    damage1    INTEGER NOT NULL DEFAULT 0,
+                    damage2    INTEGER NOT NULL DEFAULT 0,
+                    deliveries INTEGER NOT NULL DEFAULT 0,
+                    earned     INTEGER NOT NULL DEFAULT 0
+                );
+                """);
+        }
         Execute($"PRAGMA user_version = {SchemaVersion};");
         tx.Commit();
 
@@ -620,6 +638,11 @@ public sealed class SqliteChatStorage : IChatStorage
             rooms.Add(new StoredRoomHistory(roomId, recent, hasOlder));
         }
 
+        var cityPlayers = Select(
+            "SELECT user_id, money, owned, selected, damage0, damage1, damage2, deliveries, earned FROM city_players;",
+            r => new StoredCityPlayer((uint)r.GetInt64(0), (int)r.GetInt64(1), (byte)r.GetInt64(2), (byte)r.GetInt64(3),
+                (byte)r.GetInt64(4), (byte)r.GetInt64(5), (byte)r.GetInt64(6), (int)r.GetInt64(7), r.GetInt64(8)));
+
         _worker = new Thread(Run) { IsBackground = true, Name = "chat-storage" };
         _worker.Start();
 
@@ -639,6 +662,7 @@ public sealed class SqliteChatStorage : IChatStorage
             Leaderboards = leaderboards,
             LeaderboardEntries = leaderboardEntries,
             GameMedia = gameMedia,
+            CityPlayers = cityPlayers,
         };
     }
 
@@ -851,6 +875,7 @@ public sealed class SqliteChatStorage : IChatStorage
     public void DeleteApiToken(string hash) => EnqueueWrite(new DeleteApiTokenOp(hash));
     public void SaveGameCounters(StoredGameCounters counters) => EnqueueWrite(new SaveGameCountersOp(counters));
     public void SaveLeaderboard(StoredLeaderboard board) => EnqueueWrite(new SaveLeaderboardOp(board));
+    public void SaveCityPlayer(StoredCityPlayer player) => EnqueueWrite(new SaveCityPlayerOp(player));
     public void SaveGameMedia(StoredGameMedia media) => EnqueueWrite(new SaveGameMediaOp(media));
     public void DeleteGameMedia(string mediaId) => EnqueueWrite(new DeleteGameMediaOp(mediaId));
     public void DeleteLeaderboard(long boardId) => EnqueueWrite(new DeleteLeaderboardOp(boardId));
@@ -1016,6 +1041,17 @@ public sealed class SqliteChatStorage : IChatStorage
                         _deleteApiTokensOfUser.Parameters[0].Value = (long)id;
                         _deleteApiTokensOfUser.ExecuteNonQuery();
                         Exec("DELETE FROM leaderboard_entries WHERE user_id = $id;", ("$id", (long)id));
+                        Exec("DELETE FROM city_players WHERE user_id = $id;", ("$id", (long)id));
+                        break;
+                    case SaveCityPlayerOp(var cp):
+                        Exec("""
+                            INSERT OR REPLACE INTO city_players(user_id, money, owned, selected, damage0, damage1,
+                                damage2, deliveries, earned)
+                            SELECT $u, $m, $o, $s, $d0, $d1, $d2, $n, $e
+                            WHERE EXISTS (SELECT 1 FROM users WHERE id = $u); -- never for a user already removed
+                            """, ("$u", (long)cp.UserId), ("$m", (long)cp.Money), ("$o", (long)cp.Owned),
+                            ("$s", (long)cp.Selected), ("$d0", (long)cp.Damage0), ("$d1", (long)cp.Damage1),
+                            ("$d2", (long)cp.Damage2), ("$n", (long)cp.Deliveries), ("$e", cp.Earned));
                         break;
                     case SaveGameOp(var g):
                         _upsertGame.Parameters[0].Value = g.Id;
@@ -1293,6 +1329,7 @@ public sealed class SqliteChatStorage : IChatStorage
                 DELETE FROM push_subscriptions WHERE user_id NOT IN (SELECT id FROM users);
                 DELETE FROM api_tokens WHERE user_id NOT IN (SELECT id FROM users);
                 DELETE FROM leaderboard_entries WHERE user_id NOT IN (SELECT id FROM users);
+                DELETE FROM city_players WHERE user_id NOT IN (SELECT id FROM users);
                 """;
             cmd.Parameters.AddWithValue("$cutoff",
                 DateTimeOffset.UtcNow.AddDays(-_userRetentionDays).ToUnixTimeMilliseconds());

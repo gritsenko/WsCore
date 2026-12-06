@@ -35,6 +35,9 @@ export enum ServerEventType {
   LeaderboardChangedEvent = 153,
   CitySnapshotEvent = 160,
   CityTimedSnapshotEvent = 161,
+  CityFrameEvent = 162,
+  CityProfileEvent = 163,
+  CityNoticeEvent = 164,
   RoomListEvent = 250,
   RoomUsersUpdateEvent = 251,
   JoinRoomResultEvent = 252,
@@ -81,6 +84,7 @@ export enum ClientMessageType {
   GamePlayBeatRequest = 154,
   GamePlayEventsRequest = 155,
   CityDriveRequest = 160,
+  CityActionRequest = 161,
   LeaderboardRequest = 156,
   LeaderboardConfigRequest = 157,
   SetLeaderboardHiddenRequest = 158,
@@ -164,6 +168,10 @@ import { GamePlayBeatRequest } from './protocol/GamePlayBeatRequest';
 import { GamePlayEventsRequest } from './protocol/GamePlayEventsRequest';
 import { CityDriveRequest } from './protocol/CityDriveRequest';
 import { CitySnapshotEvent } from './protocol/CitySnapshotEvent';
+import { CityActionRequest } from './protocol/CityActionRequest';
+import { CityFrameEvent } from './protocol/CityFrameEvent';
+import { CityProfileEvent } from './protocol/CityProfileEvent';
+import { CityNoticeEvent } from './protocol/CityNoticeEvent';
 import { CityTimedSnapshotEvent } from './protocol/CityTimedSnapshotEvent';
 import { GamePlayEventData } from './protocol/GamePlayEventData';
 import { LeaderboardResultEvent } from './protocol/LeaderboardResultEvent';
@@ -215,6 +223,9 @@ export interface ServerEventHandlers {
   onLeaderboardChangedEvent(msg: LeaderboardChangedEvent): void;
   onCitySnapshotEvent(msg: CitySnapshotEvent): void;
   onCityTimedSnapshotEvent(msg: CityTimedSnapshotEvent): void;
+  onCityFrameEvent(msg: CityFrameEvent): void;
+  onCityProfileEvent(msg: CityProfileEvent): void;
+  onCityNoticeEvent(msg: CityNoticeEvent): void;
   onRoomListEvent(msg: RoomListEvent): void;
   onRoomUsersUpdateEvent(msg: RoomUsersUpdateEvent): void;
   onJoinRoomResultEvent(msg: JoinRoomResultEvent): void;
@@ -325,6 +336,9 @@ export const SERVER_EVENT_ROUTES: { readonly [K in ServerEventType]: ServerEvent
   [ServerEventType.CityTimedSnapshotEvent]: route(CityTimedSnapshotEvent, (h, m) =>
     h.onCityTimedSnapshotEvent(m)
   ),
+  [ServerEventType.CityFrameEvent]: route(CityFrameEvent, (h, m) => h.onCityFrameEvent(m)),
+  [ServerEventType.CityProfileEvent]: route(CityProfileEvent, (h, m) => h.onCityProfileEvent(m)),
+  [ServerEventType.CityNoticeEvent]: route(CityNoticeEvent, (h, m) => h.onCityNoticeEvent(m)),
   [ServerEventType.RoomListEvent]: route(RoomListEvent, (h, m) => h.onRoomListEvent(m)),
   [ServerEventType.RoomUsersUpdateEvent]: route(RoomUsersUpdateEvent, (h, m) =>
     h.onRoomUsersUpdateEvent(m)
@@ -425,6 +439,9 @@ export default class WsConnection<T extends IPlayer = IPlayer> implements Server
   onLeaderboardChangedEvent(_msg: LeaderboardChangedEvent): void {}
   onCitySnapshotEvent(_msg: CitySnapshotEvent): void {}
   onCityTimedSnapshotEvent(_msg: CityTimedSnapshotEvent): void {}
+  onCityFrameEvent(_msg: CityFrameEvent): void {}
+  onCityProfileEvent(_msg: CityProfileEvent): void {}
+  onCityNoticeEvent(_msg: CityNoticeEvent): void {}
   onRoomListEvent(_msg: RoomListEvent): void {}
   onRoomUsersUpdateEvent(_msg: RoomUsersUpdateEvent): void {}
   onJoinRoomResultEvent(_msg: JoinRoomResultEvent): void {}
@@ -884,6 +901,14 @@ export default class WsConnection<T extends IPlayer = IPlayer> implements Server
     request.gameId = gameId;
     request.keys = keys;
     this.sendMessage(ClientMessageType.CityDriveRequest, CityDriveRequest.serialize(request));
+  }
+
+  sendCityActionRequest(gameId: string, action: number, arg: number): void {
+    const request = new CityActionRequest();
+    request.gameId = gameId;
+    request.action = action;
+    request.arg = arg;
+    this.sendMessage(ClientMessageType.CityActionRequest, CityActionRequest.serialize(request));
   }
 
   sendGamePlayEventsRequest(

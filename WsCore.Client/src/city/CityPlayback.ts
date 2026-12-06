@@ -32,6 +32,11 @@ export class CityPlayback {
     return true;
   }
 
+  /** The server's time right now, as far as the arrivals tell (NaN before the first frame). */
+  serverNow(now: number): number {
+    return this.clock.now(now);
+  }
+
   renderTime(now: number): number {
     const goal = this.clock.now(now) - this.clock.remoteDelayMs();
     if (!Number.isFinite(goal)) return NaN;

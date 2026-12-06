@@ -9,11 +9,29 @@
     <main>
       <div id="viewport" aria-label="Игровое поле"></div>
       <div id="tags" aria-hidden="true"></div>
-      <header class="district">
-        <h1>Промзона</h1>
-        <p id="status" role="status">Подключаемся к городу…</p>
-      </header>
-      <div class="speed"><output id="speed">0</output><span>км/ч</span></div>
+      <div class="column">
+        <header class="wallet">
+          <output id="money" aria-label="Деньги">— ₽</output>
+          <p id="status" role="status">Подключаемся к городу…</p>
+          <p id="save-hint" hidden>Войдите, чтобы сохранить прогресс</p>
+        </header>
+        <section id="order" class="order" aria-label="Заказ" hidden></section>
+      </div>
+      <div class="gauges">
+        <div class="speed"><output id="speed">0</output><span>км/ч</span></div>
+        <canvas id="minimap" class="minimap" width="72" height="72" aria-hidden="true"></canvas>
+        <div id="damage" class="damage" hidden>
+          <span>Урон</span>
+          <i><b></b></i>
+          <output>0%</output>
+        </div>
+      </div>
+      <div id="arrow" class="arrow" aria-hidden="true" hidden><i></i><span></span></div>
+      <div class="messages">
+        <p id="wrecked" class="toast toast-bad" hidden>Машина разбита — в гараж</p>
+        <div id="toasts" role="status" aria-live="polite"></div>
+      </div>
+      <section id="garage" class="garage" aria-label="Гараж" hidden></section>
       <p class="keyboard">WASD / стрелки — езда · пробел — ручник</p>
       <div class="touch" aria-label="Управление машиной">
         <div>
