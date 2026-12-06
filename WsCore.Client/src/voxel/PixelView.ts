@@ -35,7 +35,14 @@ export class PixelView {
   private deviceWidth = 1;
   private deviceHeight = 1;
 
-  constructor(private readonly container: HTMLElement) {
+  /**
+   * @param shortSide how many low-resolution pixels the picture's short side aims at (fewer =
+   * bigger pixels, a closer view).
+   */
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly shortSide = targetShortSide
+  ) {
     this.renderer = new THREE.WebGLRenderer({
       antialias: false,
       powerPreference: 'high-performance',
@@ -116,7 +123,7 @@ export class PixelView {
     this.deviceWidth = width;
     this.deviceHeight = height;
     this.renderer.setSize(width, height, false);
-    this.scale = Math.max(1, Math.round(Math.min(width, height) / targetShortSide));
+    this.scale = Math.max(1, Math.round(Math.min(width, height) / this.shortSide));
     // One spare pixel on each side covers the sub-pixel shift.
     this.lowWidth = Math.ceil(width / this.scale) + 2;
     this.lowHeight = Math.ceil(height / this.scale) + 2;
@@ -172,6 +179,21 @@ export class PixelView {
     out.x = ((dx - this.offset.x) * this.scale + this.deviceWidth / 2) / dpr;
     out.y = (this.deviceHeight / 2 - (dy - this.offset.y) * this.scale) / dpr;
     return out;
+  }
+
+  /**
+   * The world point under a screen point (CSS pixels from the canvas's top left) on the
+   * horizontal plane at `planeY` — `toScreen` backwards, for aiming with a mouse.
+   */
+  fromScreen(x: number, y: number, planeY: number, out: THREE.Vector3): THREE.Vector3 {
+    const dpr = this.deviceWidth / Math.max(1, this.container.clientWidth);
+    const dx = (x * dpr - this.deviceWidth / 2) / this.scale + this.offset.x;
+    const dy = (this.deviceHeight / 2 - y * dpr) / this.scale + this.offset.y;
+    out
+      .copy(this.snapped)
+      .addScaledVector(this.right, dx * unitsPerPixel)
+      .addScaledVector(this.up, dy * unitsPerPixel);
+    return out.addScaledVector(this.back, (planeY - out.y) / this.back.y);
   }
 
   dispose(): void {

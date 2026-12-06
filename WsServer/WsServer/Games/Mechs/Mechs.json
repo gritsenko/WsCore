@@ -1,0 +1,86 @@
+{
+  "respawnSeconds": 5,
+  "spawnProtectionSeconds": 2,
+  "matchSeconds": 300,
+  "resultsSeconds": 10,
+  "kitHealShare": 0.3,
+  "kitRespawnSeconds": 25,
+  "kitRadius": 1.8,
+  "mechs": [
+    {
+      "id": 0,
+      "name": "Оса",
+      "role": "лёгкий",
+      "hp": 600,
+      "speed": 9,
+      "acceleration": 45,
+      "radius": 1.3,
+      "torsoTurn": 540,
+      "legTurn": 720,
+      "weapon": {
+        "kind": "mg",
+        "name": "Спаренные пулемёты",
+        "interval": 0.1,
+        "count": 1,
+        "burstInterval": 0,
+        "damage": 16,
+        "speed": 60,
+        "range": 20,
+        "spread": 4,
+        "splash": 0,
+        "barrels": 0.45
+      },
+      "ability": { "kind": "dash", "name": "Рывок", "cooldown": 6, "duration": 0.25, "power": 7 }
+    },
+    {
+      "id": 1,
+      "name": "Страж",
+      "role": "средний",
+      "hp": 1000,
+      "speed": 6.5,
+      "acceleration": 32,
+      "radius": 1.5,
+      "torsoTurn": 360,
+      "legTurn": 480,
+      "weapon": {
+        "kind": "plasma",
+        "name": "Плазменная пушка",
+        "interval": 0.5,
+        "count": 1,
+        "burstInterval": 0,
+        "damage": 75,
+        "speed": 32,
+        "range": 28,
+        "spread": 0.5,
+        "splash": 0,
+        "barrels": 0
+      },
+      "ability": { "kind": "shield", "name": "Купол", "cooldown": 14, "duration": 3, "power": 4 }
+    },
+    {
+      "id": 2,
+      "name": "Молот",
+      "role": "тяжёлый",
+      "hp": 1600,
+      "speed": 4.5,
+      "acceleration": 22,
+      "radius": 1.8,
+      "torsoTurn": 220,
+      "legTurn": 360,
+      "weapon": {
+        "kind": "rockets",
+        "name": "Ракетный залп",
+        "interval": 1.8,
+        "count": 4,
+        "burstInterval": 0.08,
+        "damage": 50,
+        "speed": 22,
+        "range": 34,
+        "spread": 6,
+        "splash": 2.5,
+        "barrels": 0.7
+      },
+      "ability": { "kind": "repair", "name": "Ремонт", "cooldown": 18, "duration": 3, "power": 0.35 }
+    }
+  ]
+}

@@ -254,6 +254,9 @@ public class GameServerOptions
     /// <summary>Voxel City: the seed of its traffic, pedestrians and orders (0 = a random one per run; tests fix it).</summary>
     public int CitySeed { get; set; }
 
+    /// <summary>Voxel Mechs: the seed of spread, spawns and bots (0 = a random one per arena; tests fix it).</summary>
+    public int MechsSeed { get; set; }
+
     /// <summary>A session without a heartbeat this long is closed (the client went quiet).</summary>
     public double GamePlaySessionTimeoutSeconds { get; set; } = 90;
 

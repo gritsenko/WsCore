@@ -1,10 +1,9 @@
 import district from '../../../../WsServer/WsServer/Games/City/District.json';
-import { mergeMeshes, meshModel, type MeshData, type Palette } from '../voxel/Mesher';
-import { hash3, VoxelModel } from '../voxel/VoxelModel';
+import { mergeMeshes, meshModel, type MeshData, type Palette } from '../../voxel/Mesher';
+import { hash3, VoxelModel, voxelSize } from '../../voxel/VoxelModel';
 import { cityPalette, M } from './Materials';
 
-/** World size of one voxel; cars, buildings and the ground share it. */
-export const voxelSize = 0.25;
+export { voxelSize };
 /** Half the drawn world in world units: the district plus woods around it. */
 export const worldHalf = 96;
 const cells = (worldHalf * 2) / voxelSize;

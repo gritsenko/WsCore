@@ -22,6 +22,7 @@ public class GameServer : GameServerBase<GameModel>
     private readonly GameCatalog _games;
     private readonly GameAnalytics _analytics;
     private readonly CityDriving _city;
+    private readonly WsServer.Games.Live.LiveGames _live;
 
     private readonly int _snapshotSendEveryTicks;
     private int _ticksSinceSnapshot;
@@ -43,6 +44,7 @@ public class GameServer : GameServerBase<GameModel>
         GameCatalog games,
         GameAnalytics analytics,
         CityDriving city,
+        WsServer.Games.Live.LiveGames live,
         LeaderboardRequests leaderboards, // built now: it relays board changes to the games' rooms
         GameServerOptions options,
         ILogger<GameServer> logger) : base(gameModel, messenger, connectionManager, serverLogicProvider, options, logger)
@@ -54,6 +56,7 @@ public class GameServer : GameServerBase<GameModel>
         _games = games;
         _analytics = analytics;
         _city = city;
+        _live = live;
         _heartbeatIntervalTicks = (long)(options.HeartbeatIntervalSeconds * Stopwatch.Frequency);
         _lastHeartbeat = Stopwatch.GetTimestamp();
 
@@ -134,6 +137,7 @@ public class GameServer : GameServerBase<GameModel>
         _sessions.FlushPresence();
         _analytics.Tick(); // silent play sessions end; play counts reach the cards
         _city.Tick();
+        _live.Tick(); // portal games with a server module (Voxel Mechs)
 
         // Nobody in a spatial room (e.g. everyone is in the lobby): skip building and
         // serializing a snapshot no one would receive.

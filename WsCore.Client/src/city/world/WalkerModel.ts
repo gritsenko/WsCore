@@ -1,6 +1,6 @@
 import { WalkerState } from '../CityBridge';
-import { meshModel, type MeshData, type Palette } from '../voxel/Mesher';
-import { VoxelModel } from '../voxel/VoxelModel';
+import { meshModel, type MeshData, type Palette } from '../../voxel/Mesher';
+import { VoxelModel } from '../../voxel/VoxelModel';
 import { voxelSize } from './CityWorld';
 import { material } from './Materials';
 

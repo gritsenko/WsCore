@@ -1,5 +1,5 @@
-import { meshModel, type MeshData } from '../voxel/Mesher';
-import { hash3, VoxelModel } from '../voxel/VoxelModel';
+import { meshModel, type MeshData } from '../../voxel/Mesher';
+import { hash3, VoxelModel } from '../../voxel/VoxelModel';
 import { voxelSize } from './CityWorld';
 import { cityPalette, M } from './Materials';
 

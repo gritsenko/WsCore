@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { CargoKind, type CityOrder } from '../CityBridge';
 import { money } from '../hud/Format';
 import { MarkerIcon, markerMesh, ringMesh } from '../world/MarkerModel';
-import type { PixelView } from './PixelView';
-import { voxelGeometry } from './VoxelMaterial';
+import type { PixelView } from '../../voxel/PixelView';
+import { voxelGeometry } from '../../voxel/VoxelMaterial';
 
 type GroundTop = (x: number, z: number) => number;
 

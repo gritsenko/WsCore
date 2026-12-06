@@ -1,4 +1,4 @@
-import type { Palette, VoxelMaterial } from '../voxel/Mesher';
+import type { Palette, VoxelMaterial } from '../../voxel/Mesher';
 
 /** Material ids of the city's voxels. 0 is empty. */
 export enum M {

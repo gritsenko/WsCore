@@ -1,3 +1,6 @@
+/** World size of one voxel; every voxel game on this engine shares it (the pixel grid is tuned to it). */
+export const voxelSize = 0.25;
+
 /** A dense box of voxels; each cell holds a material id (0 = empty). */
 export class VoxelModel {
   readonly data: Uint8Array;

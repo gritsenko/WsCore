@@ -1,5 +1,5 @@
-import type { Palette } from '../voxel/Mesher';
-import type { VoxelModel } from '../voxel/VoxelModel';
+import type { Palette } from '../../voxel/Mesher';
+import type { VoxelModel } from '../../voxel/VoxelModel';
 
 const toSrgb = (linear: number) => {
   const c = linear <= 0.0031308 ? linear * 12.92 : 1.055 * linear ** (1 / 2.4) - 0.055;

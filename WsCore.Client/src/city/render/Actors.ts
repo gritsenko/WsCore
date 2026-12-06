@@ -4,8 +4,8 @@ import { CarSnapshots, type CarPose } from '../CityPlayback';
 import { carRadius } from '../Driving';
 import { CarLook, trafficPaint } from '../world/CarModel';
 import { walkerFacing, walkerMesh, walkerPose, WalkerPose } from '../world/WalkerModel';
-import type { PixelView } from './PixelView';
-import { voxelGeometry } from './VoxelMaterial';
+import type { PixelView } from '../../voxel/PixelView';
+import { voxelGeometry } from '../../voxel/VoxelMaterial';
 
 type GroundTop = (x: number, z: number) => number;
 type CarGeometry = (look: CarLook, color: number) => THREE.BufferGeometry;

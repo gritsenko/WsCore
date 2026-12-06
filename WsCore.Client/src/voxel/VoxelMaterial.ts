@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { MeshData } from '../voxel/Mesher';
-import { voxelSize } from '../world/CityWorld';
+import { voxelSize } from './VoxelModel';
 
 export function voxelGeometry(mesh: MeshData): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();

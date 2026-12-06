@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { WalkerState } from '../CityBridge';
 import { carRadius } from '../Driving';
-import { VoxelModel } from '../voxel/VoxelModel';
+import { VoxelModel } from '../../voxel/VoxelModel';
 import { CarLook, carMesh, carModel, damageStep, playerLook, trafficPaint } from './CarModel';
 import { carPaints } from './Paint';
 import { voxelSize } from './CityWorld';

@@ -21,6 +21,8 @@
 		<EmbeddedResource Include="Games/jam-sdk.js" LogicalName="jam-sdk.js" />
 		<EmbeddedResource Include="Games/City/District.json" LogicalName="city-district.json" />
 		<EmbeddedResource Include="Games/City/Cars.json" LogicalName="city-cars.json" />
+		<EmbeddedResource Include="Games/Mechs/Mechs.json" LogicalName="mechs-mechs.json" />
+		<EmbeddedResource Include="Games/Mechs/Arena.json" LogicalName="mechs-arena.json" />
 		<!-- The agent's handbook (the docs tool). -->
 		<EmbeddedResource Include="Games/Docs/*.md" LogicalName="docs/%(Filename).md" />
 		<Content Remove="Games/jam-sdk.js" />

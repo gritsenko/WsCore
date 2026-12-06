@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+    <title>Воксельные мехи</title>
+  </head>
+  <body>
+    <main>
+      <div id="viewport" aria-label="Арена"></div>
+      <div id="tags" aria-hidden="true"></div>
+      <header class="top">
+        <ol id="leaders" class="leaders" aria-label="Лидеры"></ol>
+        <div class="clock">
+          <output id="timer" aria-label="До конца матча">5:00</output>
+          <span id="phase">матч</span>
+        </div>
+      </header>
+      <canvas id="minimap" class="minimap" width="96" height="96" aria-hidden="true"></canvas>
+      <ol id="feed" class="feed" aria-live="polite"></ol>
+      <p id="status" class="status" role="status">Подключаемся к арене…</p>
+      <section id="me" class="me" aria-label="Ваш мех" hidden>
+        <div class="me-name"><b id="me-name">—</b><span id="me-role"></span></div>
+        <div class="bar"><i id="me-hp"></i></div>
+        <output id="me-hp-text">0</output>
+      </section>
+      <button id="ability" class="ability" type="button" hidden>
+        <svg viewBox="0 0 44 44" aria-hidden="true">
+          <circle class="ability-track" cx="22" cy="22" r="19" />
+          <circle id="ability-ring" class="ability-ring" cx="22" cy="22" r="19" />
+        </svg>
+        <span id="ability-icon" class="ability-icon"></span>
+        <span id="ability-time" class="ability-time"></span>
+        <kbd>Пробел</kbd>
+      </button>
+      <section id="picker" class="picker" aria-label="Выбор меха" hidden>
+        <h2 id="picker-title">Выберите меха</h2>
+        <p id="picker-note"></p>
+        <div id="picker-cards" class="cards"></div>
+      </section>
+      <section id="results" class="results" aria-label="Итоги матча" hidden>
+        <h2>Матч окончен</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Пилот</th>
+              <th>Уничтожил</th>
+              <th>Погиб</th>
+              <th>Урон</th>
+            </tr>
+          </thead>
+          <tbody id="results-rows"></tbody>
+        </table>
+        <p id="results-next"></p>
+      </section>
+      <section id="scores" class="results scores" aria-label="Счёт" hidden>
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Пилот</th>
+              <th>Уничтожил</th>
+              <th>Погиб</th>
+              <th>Урон</th>
+            </tr>
+          </thead>
+          <tbody id="scores-rows"></tbody>
+        </table>
+      </section>
+      <p class="keyboard">
+        WASD — ход · мышь — прицел · ЛКМ — огонь · пробел — способность · Tab — счёт
+      </p>
+      <div id="move-zone" class="move-zone" aria-hidden="true">
+        <div id="move-stick" class="stick"><i></i></div>
+      </div>
+      <div
+        id="fire"
+        class="fire"
+        role="button"
+        aria-label="Огонь: нажать — по ближайшему, тянуть — прицел"
+      >
+        <span id="fire-icon" class="fire-icon"></span>
+        <i class="fire-knob"></i>
+      </div>
+      <button id="scores-button" class="scores-button" type="button" aria-label="Счёт">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M4 6h16M4 12h16M4 18h10"
+            stroke="currentColor"
+            stroke-width="2.4"
+            stroke-linecap="round"
+          />
+        </svg>
+      </button>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

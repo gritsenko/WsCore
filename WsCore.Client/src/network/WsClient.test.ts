@@ -30,6 +30,8 @@ import { CityOrderSpot } from './protocol/CityOrderSpot';
 import { CityProfileEvent } from './protocol/CityProfileEvent';
 import { CityNoticeEvent } from './protocol/CityNoticeEvent';
 import { CityTimedSnapshotEvent } from './protocol/CityTimedSnapshotEvent';
+import { GameFrameEvent } from './protocol/GameFrameEvent';
+import { GameDataEvent } from './protocol/GameDataEvent';
 import type { CityProfile, CityState } from '../city/CityBridge';
 
 // Session-level behaviour of WsClient: rooms come from the server, joins are
@@ -910,5 +912,24 @@ describe('WsClient Voxel City', () => {
     Object.assign(notice, { gameId: 'g', kind: 2, amount: 84, arg: 1 });
     client.onCityNoticeEvent(notice);
     expect(notices).toEqual([{ kind: 2, amount: 84, arg: 1 }]);
+  });
+});
+
+describe('WsClient live channel', () => {
+  it('emits frames and data of portal games as bytes with the game id', () => {
+    const client = new WsClient<Player>();
+    const got: string[] = [];
+    client.on('liveFrame', (id, data) => got.push(`frame ${id} ${[...data]}`));
+    client.on('liveData', (id, data) => got.push(`data ${id} ${[...data]}`));
+    const frame = new GameFrameEvent();
+    frame.gameId = 'g';
+    frame.data = new Uint8Array([1, 2]);
+    client.onGameFrameEvent(frame);
+    const data = new GameDataEvent();
+    data.gameId = 'g';
+    data.data = new Uint8Array([3]);
+    client.onGameDataEvent(data);
+    client.onGameDataEvent(new GameDataEvent()); // no game, no bytes: dropped
+    expect(got).toEqual(['frame g 1,2', 'data g 3']);
   });
 });
