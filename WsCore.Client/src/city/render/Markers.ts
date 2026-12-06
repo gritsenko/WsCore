@@ -1,15 +1,17 @@
 import * as THREE from 'three';
 import { CargoKind, type CityOrder } from '../CityBridge';
 import { money } from '../hud/Format';
-import { markerColors, MarkerIcon, markerMesh } from '../world/MarkerModel';
+import { MarkerIcon, markerMesh, ringMesh } from '../world/MarkerModel';
 import type { PixelView } from './PixelView';
-import { beamMaterial, voxelGeometry } from './VoxelMaterial';
+import { voxelGeometry } from './VoxelMaterial';
 
 type GroundTop = (x: number, z: number) => number;
 
 interface Marker {
-  icon: THREE.Mesh;
-  beam: THREE.Mesh;
+  /** A flat ring on the ground around the spot. */
+  ring: THREE.Mesh;
+  /** The parcel's box on the pavement, the destination's arrow; none for a passenger. */
+  icon: THREE.Mesh | null;
   tag: HTMLElement;
   kind: MarkerIcon;
   x: number;
@@ -22,19 +24,26 @@ const iconOf = (kind: CargoKind): MarkerIcon =>
   kind === CargoKind.Parcel ? MarkerIcon.Parcel : MarkerIcon.Passenger;
 /** The icon turns to the camera (which looks along the diagonal). */
 const faceCamera = Math.PI / 4;
-const beamHeight = 7;
+/** Lifted a hair off the ground so the ring never fights with the pavement. */
+const ringLift = 0.02;
+/** Where the label sits above the ground: over the passenger's head, the box, the arrow. */
+const tagHeight: Record<MarkerIcon, number> = {
+  [MarkerIcon.Passenger]: 2.4,
+  [MarkerIcon.Parcel]: 1.6,
+  [MarkerIcon.Destination]: 5.2,
+};
 
 /**
- * Markers in the world: every free order (an icon bobbing over a pillar of light, with the
- * fare on a label) and the own order's destination (brighter and wider).
+ * Markers in the world, kept apart so they read at a glance in the pixel view: a flat ring
+ * on the ground in the order's colour, the thing itself (the waiting passenger is a
+ * pedestrian the server sends; a parcel is a box on the pavement), and a label with an icon
+ * and the fare above it. The own destination has a wider dashed ring and a bobbing arrow.
  */
 export class Markers {
   private readonly orders = new Map<number, Marker>();
   private destination: Marker | null = null;
   private readonly geometries = new Map<MarkerIcon, THREE.BufferGeometry>();
-  private readonly beams = new Map<MarkerIcon, THREE.Material>();
-  private readonly thin = new THREE.BoxGeometry(0.75, beamHeight, 0.75);
-  private readonly wide = new THREE.BoxGeometry(1.5, beamHeight + 3, 1.5);
+  private readonly ringGeometries = new Map<MarkerIcon, THREE.BufferGeometry>();
   private readonly point = new THREE.Vector3();
   private readonly screen = { x: 0, y: 0 };
 
@@ -43,38 +52,44 @@ export class Markers {
     private readonly tags: HTMLElement,
     private readonly material: THREE.Material,
     private readonly groundTop: GroundTop
-  ) {
-    this.thin.translate(0, beamHeight / 2, 0);
-    this.wide.translate(0, (beamHeight + 3) / 2, 0);
+  ) {}
+
+  private geometry(
+    cache: Map<MarkerIcon, THREE.BufferGeometry>,
+    kind: MarkerIcon,
+    make: (kind: MarkerIcon) => Parameters<typeof voxelGeometry>[0]
+  ): THREE.BufferGeometry {
+    let geometry = cache.get(kind);
+    if (!geometry) {
+      geometry = voxelGeometry(make(kind));
+      cache.set(kind, geometry);
+    }
+    return geometry;
   }
 
   private add(kind: MarkerIcon, x: number, z: number, seed: number): Marker {
-    let geometry = this.geometries.get(kind);
-    if (!geometry) {
-      geometry = voxelGeometry(markerMesh(kind));
-      this.geometries.set(kind, geometry);
+    const ring = new THREE.Mesh(this.geometry(this.ringGeometries, kind, ringMesh), this.material);
+    ring.receiveShadow = true;
+    let icon: THREE.Mesh | null = null;
+    if (kind !== MarkerIcon.Passenger) {
+      icon = new THREE.Mesh(this.geometry(this.geometries, kind, markerMesh), this.material);
+      icon.rotation.y = faceCamera;
+      icon.castShadow = kind === MarkerIcon.Parcel;
+      this.scene.add(icon);
+      icon.visible = false;
     }
-    let beamMat = this.beams.get(kind);
-    if (!beamMat) {
-      beamMat = beamMaterial(markerColors[kind]);
-      this.beams.set(kind, beamMat);
-    }
-    const icon = new THREE.Mesh(geometry, this.material);
-    icon.rotation.y = faceCamera;
-    icon.renderOrder = 3;
-    const beam = new THREE.Mesh(kind === MarkerIcon.Destination ? this.wide : this.thin, beamMat);
-    beam.renderOrder = 3;
-    icon.visible = beam.visible = false;
-    this.scene.add(beam, icon);
+    ring.visible = false;
+    this.scene.add(ring);
     const tag = document.createElement('div');
     tag.className = `tag marker-tag marker-${MarkerIcon[kind].toLowerCase()}`;
     tag.hidden = true;
     this.tags.appendChild(tag);
-    return { icon, beam, tag, kind, x, z, label: '', seed };
+    return { ring, icon, tag, kind, x, z, label: '', seed };
   }
 
   private remove(marker: Marker): void {
-    this.scene.remove(marker.icon, marker.beam);
+    this.scene.remove(marker.ring);
+    if (marker.icon) this.scene.remove(marker.icon);
     marker.tag.remove();
   }
 
@@ -122,21 +137,29 @@ export class Markers {
   update(now: number, view: PixelView, visible: boolean): void {
     for (const marker of this.all()) {
       const ground = this.groundTop(marker.x, marker.z);
-      const own = marker.kind === MarkerIcon.Destination;
-      const bob = Math.sin(now / 380 + marker.seed * 1.7) * 0.3;
-      marker.beam.position.set(marker.x, ground, marker.z);
-      view.snap(marker.beam.position);
-      marker.icon.position.set(marker.x, ground + (own ? 4.4 : 3.4) + bob, marker.z);
+      marker.ring.position.set(marker.x, ground + ringLift, marker.z);
+      view.snap(marker.ring.position);
+      marker.ring.visible = visible;
+      if (!marker.icon) continue;
+      // The parcel stands still on the pavement; only the destination's arrow bobs.
+      const lift =
+        marker.kind === MarkerIcon.Destination
+          ? 3.2 + Math.round(Math.sin(now / 380 + marker.seed * 1.7) * 2) * 0.125
+          : 0;
+      marker.icon.position.set(marker.x, ground + lift, marker.z);
       view.snap(marker.icon.position);
-      marker.icon.visible = marker.beam.visible = visible;
+      marker.icon.visible = visible;
     }
   }
 
   /** Call after rendering: moves the labels to where their markers were drawn. */
   placeTags(view: PixelView, visible: boolean): void {
     for (const marker of this.all()) {
-      const top = marker.kind === MarkerIcon.Destination ? 6.6 : 5.4;
-      this.point.set(marker.x, this.groundTop(marker.x, marker.z) + top, marker.z);
+      this.point.set(
+        marker.x,
+        this.groundTop(marker.x, marker.z) + tagHeight[marker.kind],
+        marker.z
+      );
       view.toScreen(this.point, this.screen);
       marker.tag.style.transform = `translate(${Math.round(this.screen.x)}px, ${Math.round(this.screen.y)}px)`;
       marker.tag.hidden = !visible;

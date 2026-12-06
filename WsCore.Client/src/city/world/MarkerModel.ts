@@ -30,10 +30,10 @@ const pictures: Record<MarkerIcon, { rows: string[]; depth: number }> = {
     rows: ['..###..', '..###..', '..###..', '.......', '.#####.', '#######', '#######'],
     depth: 2,
   },
-  // A box tied with tape.
+  // A box tied with tape, standing on the pavement.
   [MarkerIcon.Parcel]: {
-    rows: ['###a###', '###a###', 'aaaaaaa', '###a###', '###a###', '###a###'],
-    depth: 6,
+    rows: ['##a##', 'aaaaa', '##a##', '##a##'],
+    depth: 5,
   },
   // An arrow pointing down at the spot.
   [MarkerIcon.Destination]: {
@@ -57,7 +57,7 @@ export function markerModel(icon: MarkerIcon): VoxelModel {
   }
   if (icon === MarkerIcon.Parcel) {
     // The tape goes over the top as well.
-    for (let z = 0; z < depth; z++) model.set(3, rows.length - 1, z, C.Accent);
+    for (let z = 0; z < depth; z++) model.set(rows[0].length >> 1, rows.length - 1, z, C.Accent);
     for (let x = 0; x < rows[0].length; x++) model.set(x, rows.length - 1, depth >> 1, C.Accent);
   }
   return model;
@@ -92,5 +92,52 @@ export function markerMesh(icon: MarkerIcon): MeshData {
     mesh.positions[i + 2] -= cz;
   }
   cache.set(icon, mesh);
+  return mesh;
+}
+
+/**
+ * A flat ring of voxels on the ground around a spot: solid for an order, dashed for the
+ * destination. One voxel high, self-lit, no dithering — it must read at a glance.
+ */
+export function ringModel(icon: MarkerIcon): VoxelModel {
+  const destination = icon === MarkerIcon.Destination;
+  const radius = destination ? 10 : 7;
+  const size = radius * 2 + 1;
+  const model = new VoxelModel(size, 1, size);
+  for (let z = 0; z < size; z++) {
+    for (let x = 0; x < size; x++) {
+      const d = Math.hypot(x - radius, z - radius);
+      if (d < radius - 1.2 || d > radius + 0.2) continue;
+      if (
+        destination &&
+        Math.floor(((Math.atan2(z - radius, x - radius) + Math.PI) / Math.PI) * 8) % 2
+      )
+        continue;
+      model.set(x, 0, z, C.Light);
+    }
+  }
+  return model;
+}
+
+function ringPalette(icon: MarkerIcon): Palette {
+  const colors: Palette[number][] = new Array(C.Count);
+  colors[C.Light] = material(markerColors[icon], 0, 0.9);
+  return colors;
+}
+
+const rings = new Map<MarkerIcon, MeshData>();
+
+/** The ring meshed, centred on the spot, its bottom at y = 0. */
+export function ringMesh(icon: MarkerIcon): MeshData {
+  const cached = rings.get(icon);
+  if (cached) return cached;
+  const model = ringModel(icon);
+  const mesh = meshModel(model, { palette: ringPalette(icon), voxelSize, skipBottom: true });
+  const c = (model.sx * voxelSize) / 2;
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    mesh.positions[i] -= c;
+    mesh.positions[i + 2] -= c;
+  }
+  rings.set(icon, mesh);
   return mesh;
 }
