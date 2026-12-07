@@ -69,6 +69,8 @@ export type ClientEvents<T extends IPlayer = IPlayer> = {
   presence: () => void;
   /** The server answered an account request (claim / login / logout / profile / avatar). */
   account: (result: AccountResult) => void;
+  /** Where our rename / avatar cooldowns stand changed (`WsClient.profileCooldowns`). */
+  profileCooldowns: () => void;
   /** A message was deleted from `roomId`'s log (it was cached; the UI should drop it). */
   chatDeleted: (roomId: string, messageId: number) => void;
   /** Channel roles / permissions changed (WsClient.permissions). */
@@ -138,6 +140,8 @@ export enum AccountAction {
   Logout = 3,
   Profile = 4,
   Avatar = 5,
+  /** Only an identified user's rename is answered (done / refused while cooling down). */
+  Rename = 6,
 }
 
 export interface AccountResult {

@@ -10,6 +10,9 @@ import type {
   VoiceParticipant,
 } from './ClientEvents';
 import { AccountResultEvent } from './protocol/AccountResultEvent';
+import { ProfileCooldownEvent } from './protocol/ProfileCooldownEvent';
+import { fromEvent, type ProfileCooldowns } from './ProfileCooldown';
+import { SlowModeTracker } from './SlowMode';
 import { InitPlayerEvent } from './protocol/InitPlayerEvent';
 import { PlayerJoinedEvent } from './protocol/PlayerJoinedEvent';
 import { PlayerLeftEvent } from './protocol/PlayerLeftEvent';
@@ -234,6 +237,12 @@ export default class WsClient<T extends IPlayer = IPlayer> extends WsConnection<
       sentAtMs: msg.sentAtMs || Date.now(),
       ...(msg.artId ? { artId: msg.artId } : {}),
     };
+    // Our own message (from any of our tabs) starts the channel's slow-mode wait.
+    if (entry.userId && entry.userId === this.myUserId) {
+      const interval = this.permissions.channel(roomId).slowModeSeconds;
+      if (interval > 0 && this.permissions.rightsOf(this.subject, roomId) === 0)
+        this.slowMode.sent(roomId, interval, Date.now());
+    }
     switch (this.chatLog.addLive(roomId, entry)) {
       case 'added':
         this.emitter.emit('chat', roomId, entry);
@@ -315,19 +324,39 @@ export default class WsClient<T extends IPlayer = IPlayer> extends WsConnection<
         restrictions,
         isPrivate: info.isPrivate,
         members: new Set(info.members ?? []),
+        slowModeSeconds: info.slowModeSeconds,
+        profanityFilter: info.profanityFilter,
       });
+      this.slowMode.limit(info.roomId, info.slowModeSeconds, Date.now());
     }
     this.permissions.apply(channels, msg.reset);
     this.emitter.emit('permissions');
   }
 
   override onModerationResultEvent(msg: ModerationResultEvent): void {
+    if (msg.error === 'slow_mode' && msg.roomId)
+      this.slowMode.refused(msg.roomId, msg.waitSeconds, Date.now());
     this.emitter.emit('moderation', {
       action: msg.action,
       success: msg.success,
       error: msg.success ? null : msg.error || 'failed',
       roomId: msg.roomId || null,
+      waitSeconds: msg.waitSeconds || 0,
     });
+  }
+
+  /** When we may write in each slow-mode channel. */
+  private readonly slowMode = new SlowModeTracker();
+
+  /** How long until we may write in the room (slow mode; 0 = now — always for its admins). */
+  slowModeWaitMs(roomId: string): number {
+    if (this.permissions.rightsOf(this.subject, roomId) !== 0) return 0;
+    return this.slowMode.waitMs(roomId, Date.now());
+  }
+
+  /** Set a channel's slow mode (seconds, one of SLOW_MODE_CHOICES) and obscenity filter. */
+  setChannelChatRules(roomId: string, slowModeSeconds: number, profanityFilter: boolean): void {
+    this.sendSetChannelChatRulesRequest(roomId, slowModeSeconds, profanityFilter);
   }
 
   override onChatMessageDeletedEvent(msg: ChatMessageDeletedEvent): void {
@@ -374,6 +403,14 @@ export default class WsClient<T extends IPlayer = IPlayer> extends WsConnection<
     );
     this.gamesLoaded = true;
     this.emitter.emit('games');
+  }
+
+  /** Our rename / avatar cooldowns (null until identified). */
+  profileCooldowns: ProfileCooldowns | null = null;
+
+  override onProfileCooldownEvent(msg: ProfileCooldownEvent): void {
+    this.profileCooldowns = fromEvent(msg, Date.now());
+    this.emitter.emit('profileCooldowns');
   }
 
   /** We chose to be hidden from others on the games' leaderboards (from the identify's answer). */

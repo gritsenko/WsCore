@@ -24,6 +24,8 @@ function channel(
       ])
     ),
     isPrivate: opts.isPrivate ?? false,
+    slowModeSeconds: 0,
+    profanityFilter: false,
     members: new Set(opts.members ?? []),
   };
 }

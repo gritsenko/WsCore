@@ -15,8 +15,8 @@ public class SetPlayerNameRequestHandler(SessionManager sessions, GameServerOpti
         // without an avatar; see SessionManager.SetName for who is told.
         var requested = InputSanitizer.Clean(request.Name, options.MaxNameLength);
 
-        var resolved = sessions.SetName(clientId, requested);
-        if (resolved == null) return; // client already gone
+        var resolved = sessions.RequestRename(clientId, requested);
+        if (resolved == null) return; // client gone, or the rename is cooling down
 
         logger.LogInformation("Client {ClientId} set name ({Length} chars)", clientId, resolved.Length);
     }

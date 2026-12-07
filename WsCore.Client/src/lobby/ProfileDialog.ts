@@ -28,6 +28,11 @@ export interface ProfileView {
   leaderboardHidden: boolean;
   /** Voice is available: offer its settings (microphone, speakers). */
   voice: boolean;
+  /** When the name / avatar can be changed again (escalating cooldowns); '' = nothing to say. */
+  nameHint: string;
+  avatarHint: string;
+  /** A new avatar would be refused now (still cooling down). */
+  avatarLocked: boolean;
 }
 
 export interface ProfileHandlers {
@@ -82,7 +87,10 @@ export default class ProfileDialog {
   /** "@login" (or "гость") and the server-admin badge, next to the avatar. */
   private readonly identity: HTMLDivElement;
   private readonly removeAvatarButton: HTMLButtonElement;
+  private readonly uploadAvatarButton: HTMLButtonElement;
+  private readonly avatarHint: HTMLDivElement;
   private readonly nameInput: HTMLInputElement;
+  private readonly nameHint: HTMLDivElement;
   private readonly aboutInput: HTMLTextAreaElement;
   private readonly aboutCounter: HTMLSpanElement;
   private readonly accountSection: HTMLDivElement;
@@ -147,6 +155,7 @@ export default class ProfileDialog {
     const upload = el('button', 'lobby-dialog-button', 'Загрузить аватар');
     upload.type = 'button';
     upload.onclick = () => fileInput.click();
+    this.uploadAvatarButton = upload;
     this.removeAvatarButton = el(
       'button',
       'lobby-dialog-button lobby-dialog-button-quiet',
@@ -157,6 +166,8 @@ export default class ProfileDialog {
     const avatarButtons = el('div', 'lobby-dialog-buttons');
     avatarButtons.append(upload, this.removeAvatarButton, fileInput);
     avatarActions.appendChild(avatarButtons);
+    this.avatarHint = el('div', 'lobby-dialog-hint');
+    avatarActions.appendChild(this.avatarHint);
     avatarActions.appendChild(this.statusLine('avatar'));
     avatarRow.appendChild(avatarActions);
     dialog.appendChild(avatarRow);
@@ -168,6 +179,8 @@ export default class ProfileDialog {
     this.nameInput.maxLength = NAME_MAX_LENGTH;
     this.nameInput.value = view.name;
     dialog.appendChild(this.nameInput);
+    this.nameHint = el('div', 'lobby-dialog-hint');
+    dialog.appendChild(this.nameHint);
 
     const aboutLabel = el('label', 'lobby-dialog-label', 'О себе');
     this.aboutCounter = el('span', 'lobby-dialog-counter');
@@ -412,6 +425,11 @@ export default class ProfileDialog {
     const { view } = this;
     this.avatarSlot.replaceChildren(createAvatar(view.name, 'lg', undefined, view.avatarUrl));
     this.removeAvatarButton.hidden = !view.avatarUrl;
+    this.uploadAvatarButton.disabled = view.avatarLocked;
+    this.avatarHint.textContent = view.avatarHint;
+    this.avatarHint.hidden = !view.avatarHint;
+    this.nameHint.textContent = view.nameHint;
+    this.nameHint.hidden = !view.nameHint;
     this.identity.replaceChildren(
       view.login
         ? el('span', 'lobby-dialog-identity-login', `@${view.login}`)

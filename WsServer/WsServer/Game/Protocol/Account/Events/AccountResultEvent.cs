@@ -11,6 +11,8 @@ public static class AccountAction
     public const byte Logout = 3;
     public const byte Profile = 4;
     public const byte Avatar = 5;
+    // A rename is answered only when an identified user's name changes or is refused.
+    public const byte Rename = 6;
 }
 
 /// <summary>Machine-readable values of <see cref="AccountResultEvent.Error"/>.</summary>
@@ -28,6 +30,10 @@ public static class AccountError
     public const string Busy = "busy";
     public const string TooFast = "too_fast";
     public const string InvalidImage = "invalid_image";
+    // A name / avatar change is still cooling down (the wait is in ProfileCooldownEvent).
+    public const string Cooldown = "cooldown";
+    // An obscene word in a name, an "about" text or a login (always refused: minors are here).
+    public const string Profanity = "profanity";
 }
 
 /// <summary>
@@ -41,7 +47,7 @@ public partial class AccountResultEvent : IServerEvent
 {
     public static byte TypeId => 112;
 
-    // AccountAction: 1 claim, 2 login, 3 logout, 4 profile, 5 avatar.
+    // AccountAction: 1 claim, 2 login, 3 logout, 4 profile, 5 avatar, 6 rename.
     public byte Action;
     public bool Success;
     // AccountError code; null on success.

@@ -44,14 +44,19 @@ public sealed partial class ModerationService(
 {
     // ---- chat -------------------------------------------------------------------------
 
+    /// <summary>The slow-mode intervals a channel may have (seconds; 0 = off) — Telegram's.</summary>
+    public static readonly int[] SlowModeChoices = [0, 10, 30, 60, 300, 900, 3600];
+
     /// <summary>
-    /// Whether the session may post <paramref name="text"/> in the room; if not, the sender
-    /// is told why (a ModerationResultEvent for <see cref="ModerationAction.SendMessage"/>).
+    /// Whether the session may post <paramref name="text"/> in the room now; if not, the
+    /// sender is told why (a ModerationResultEvent for <see cref="ModerationAction.SendMessage"/>).
+    /// A yes counts as the message being sent (slow mode starts its wait).
     /// </summary>
     public bool CheckCanSend(ClientSession session, string roomId, string text)
     {
         var user = session.User;
         string? error = null;
+        double waitSeconds = 0;
         if (permissions.IsBanned(user, roomId))
             error = ModerationError.Banned;
         else
@@ -61,12 +66,48 @@ public sealed partial class ModerationService(
                 error = ModerationError.Muted;
             else if ((allowed & MemberPermissions.SendLinks) == 0 && ContainsLink(text))
                 error = ModerationError.LinksForbidden;
+            // Minors are here: the filter holds admins too.
+            else if (permissions.ProfanityFilter(roomId) && ProfanityFilter.Contains(text))
+                error = ModerationError.Profanity;
+            else if (SlowModeWaitMs(session, roomId) is > 0 and var wait)
+            {
+                error = ModerationError.SlowMode;
+                waitSeconds = Math.Ceiling(wait / 1000.0);
+            }
         }
 
         if (error == null)
+        {
+            RecordSent(session, roomId);
             return true;
-        Fail(session.Id, ModerationAction.SendMessage, error);
+        }
+        messenger.Send(session.Id, new ModerationResultEvent
+        {
+            Action = ModerationAction.SendMessage, Success = false, Error = error, RoomId = roomId,
+            WaitSeconds = waitSeconds,
+        });
         return false;
+    }
+
+    // Slow mode is per user (all their tabs share it; an anonymous connection is its own),
+    // and admins are not held to it.
+    private Dictionary<string, long> LastSent(ClientSession session)
+        => session.User?.LastMessageMs ?? session.LastMessageMs;
+
+    private long SlowModeWaitMs(ClientSession session, string roomId)
+    {
+        var seconds = permissions.SlowModeSeconds(roomId);
+        if (seconds <= 0 || permissions.RightsOf(session.User, roomId) != 0)
+            return 0;
+        if (!LastSent(session).TryGetValue(roomId, out var last))
+            return 0;
+        return Math.Max(0, last + seconds * 1000L - permissions.NowMs());
+    }
+
+    private void RecordSent(ClientSession session, string roomId)
+    {
+        if (permissions.SlowModeSeconds(roomId) > 0)
+            LastSent(session)[roomId] = permissions.NowMs();
     }
 
     /// <summary>
@@ -225,6 +266,31 @@ public sealed partial class ModerationService(
         Succeed(clientId, action);
         logger.LogInformation("User {ActorId} set the default permissions of {RoomId} to {Permissions}",
             actor.Id, roomId, defaultPermissions);
+    }
+
+    public void SetChatRules(uint clientId, string roomId, int slowModeSeconds, bool profanityFilter)
+    {
+        const byte action = ModerationAction.SetChatRules;
+        if (Begin(clientId, action) is not { } actor)
+            return;
+        string? error = null;
+        if (roomManager.GetRoom(roomId) == null)
+            error = ModerationError.NoChannel;
+        else if (!permissions.Has(actor, roomId, ChannelRights.RestrictMembers))
+            error = ModerationError.Forbidden;
+        else if (!SlowModeChoices.Contains(slowModeSeconds))
+            error = ModerationError.BadValue;
+        if (error != null)
+        {
+            Fail(clientId, action, error, roomId);
+            return;
+        }
+
+        permissions.SetChatRules(roomId, slowModeSeconds, profanityFilter);
+        BroadcastChannel(roomId);
+        Succeed(clientId, action, roomId);
+        logger.LogInformation("User {ActorId} set the chat rules of {RoomId}: slow mode {Seconds}s, filter {Filter}",
+            actor.Id, roomId, slowModeSeconds, profanityFilter);
     }
 
     public void SetServerAdmin(uint clientId, uint userId, bool isAdmin)

@@ -6,12 +6,14 @@ export class ModerationResultEvent {
     success: boolean;
     error: string | null;
     roomId: string | null;
+    waitSeconds: number;
 
     constructor() {
         this.action = 0;
         this.success = false;
         this.error = null;
         this.roomId = null;
+        this.waitSeconds = 0;
 
     }
 
@@ -27,11 +29,12 @@ export class ModerationResultEvent {
             return;
         }
 
-        writer.writeObjectHeader(4);
+        writer.writeObjectHeader(5);
         writer.writeUint8(value.action);
         writer.writeBoolean(value.success);
         writer.writeString(value.error);
         writer.writeString(value.roomId);
+        writer.writeFloat64(value.waitSeconds);
 
     }
 
@@ -56,14 +59,15 @@ export class ModerationResultEvent {
         }
 
         const value = new ModerationResultEvent();
-        if (count == 4) {
+        if (count == 5) {
             value.action = reader.readUint8();
             value.success = reader.readBoolean();
             value.error = reader.readString();
             value.roomId = reader.readString();
+            value.waitSeconds = reader.readFloat64();
 
         }
-        else if (count > 4) {
+        else if (count > 5) {
             throw new Error("Current object's property count is larger than type schema, can't deserialize about versioning.");
         }
         else {
@@ -72,6 +76,7 @@ export class ModerationResultEvent {
             value.success = reader.readBoolean(); if (count == 2) return value;
             value.error = reader.readString(); if (count == 3) return value;
             value.roomId = reader.readString(); if (count == 4) return value;
+            value.waitSeconds = reader.readFloat64(); if (count == 5) return value;
 
         }
         return value;

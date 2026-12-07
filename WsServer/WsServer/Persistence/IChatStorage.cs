@@ -33,6 +33,10 @@ public sealed record StoredChannel(string RoomId, byte DefaultPermissions)
     public long CreatedMs { get; init; }
     /// <summary>A created channel that is a voice channel (voice + its text chat).</summary>
     public bool IsVoice { get; init; }
+    /// <summary>Slow mode (seconds between one member's messages); null = the channel's default.</summary>
+    public int? SlowModeSeconds { get; init; }
+    /// <summary>Messages with obscene words refused; null = the channel's default.</summary>
+    public bool? ProfanityFilter { get; init; }
 }
 
 /// <summary>

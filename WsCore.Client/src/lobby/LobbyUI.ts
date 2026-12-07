@@ -292,6 +292,10 @@ export default class LobbyUI {
   private voiceRoomId: string | null = null;
   private speaking: ReadonlySet<number> = new Set();
   private sendButton: HTMLButtonElement | null = null;
+  /** Slow mode is holding us: sending waits (the button shows the countdown). */
+  private slowModeHeld = false;
+  /** The composer's placeholder while it is not blocked (mentions slow mode). */
+  private placeholder = 'Написать сообщение…';
   /** The composer's kaomoji / art button and its popover (built when opened). */
   private pickerButton: HTMLButtonElement | null = null;
   private picker: ChatPicker | null = null;
@@ -790,11 +794,42 @@ export default class LobbyUI {
     if (this.chatInput.disabled === blocked && (!blocked || this.chatInput.placeholder === reason))
       return;
     this.chatInput.disabled = blocked;
-    this.chatInput.placeholder = reason ?? 'Написать сообщение…';
-    if (this.sendButton) this.sendButton.disabled = blocked;
+    this.chatInput.placeholder = reason ?? this.placeholder;
+    if (this.sendButton) this.sendButton.disabled = blocked || this.slowModeHeld;
     if (this.pickerButton) this.pickerButton.disabled = blocked;
     if (blocked) this.closePicker();
     this.chatInput.parentElement?.classList.toggle('lobby-input-blocked', blocked);
+  }
+
+  /**
+   * Slow mode in this channel: `intervalSeconds` > 0 mentions it in the placeholder, and
+   * a `countdown` ("0:07") holds sending — the send button shows it — until null again.
+   * What is typed stays; only sending waits.
+   */
+  setSlowMode(intervalLabel: string | null, countdown: string | null): void {
+    this.placeholder = intervalLabel
+      ? `Написать сообщение… (медленный режим: раз в ${intervalLabel})`
+      : 'Написать сообщение…';
+    if (this.chatInput && !this.chatInput.disabled) this.chatInput.placeholder = this.placeholder;
+    this.slowModeHeld = countdown !== null;
+    const send = this.sendButton;
+    if (!send) return;
+    send.classList.toggle('lobby-send-btn-wait', this.slowModeHeld);
+    send.disabled = this.slowModeHeld || (this.chatInput?.disabled ?? false);
+    if (countdown) {
+      send.textContent = countdown;
+      send.title = `Медленный режим: можно будет написать через ${countdown}`;
+    } else if (send.textContent) {
+      send.innerHTML = ICONS.send;
+      send.title = 'Отправить';
+    }
+  }
+
+  /** Put a refused message back to be edited (unless something new was typed meanwhile). */
+  restoreDraft(text: string): void {
+    if (!this.chatInput || this.chatInput.disabled || this.chatInput.value) return;
+    this.chatInput.value = text;
+    this.chatInput.focus({ preventScroll: true });
   }
 
   /** Set callback for a click on our own entry (open the profile). */
@@ -1583,6 +1618,7 @@ export default class LobbyUI {
     this.picker = new ChatPicker(this.composer, button, {
       onKaomoji: text => this.insertIntoInput(text),
       onArt: id => {
+        if (this.slowModeHeld) return;
         this.artCallback?.(id);
         this.closePicker();
         this.chatInput?.focus({ preventScroll: true });
@@ -1629,7 +1665,7 @@ export default class LobbyUI {
    */
   private sendMessage(): void {
     const message = this.chatInput?.value.trim();
-    if (!message) return;
+    if (!message || this.slowModeHeld) return;
 
     if (this.messageCallback) {
       this.messageCallback(message);

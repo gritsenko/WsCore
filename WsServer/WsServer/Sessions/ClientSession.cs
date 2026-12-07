@@ -29,6 +29,9 @@ public sealed class ClientSession(uint id)
     /// <summary>A password is being hashed / verified for this session (one at a time).</summary>
     public bool AuthPending { get; set; }
 
+    /// <summary>When this (anonymous) connection last wrote in each channel (unix ms), for slow mode.</summary>
+    public Dictionary<string, long> LastMessageMs { get; } = new();
+
     /// <summary>The client reported its user idle (SetAwayRequest).</summary>
     public bool IsAway { get; set; }
 

@@ -595,6 +595,20 @@
   background: var(--accent-strong);
 }
 
+/* Slow mode: the countdown until the next message, in place of the arrow. */
+.lobby-send-btn.lobby-send-btn-wait,
+.lobby-send-btn.lobby-send-btn-wait:hover {
+  width: auto;
+  min-width: 42px;
+  padding: 0 10px;
+  border-radius: 21px;
+  background: var(--surface-hover);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  cursor: default;
+}
+
 .lobby-play-btn:focus-visible,
 .lobby-send-btn:focus-visible,
 .lobby-room-item:focus-visible {

@@ -52,6 +52,8 @@ const ui = {
   canManage: false,
   canCreate: false,
   blocked: null as string | null,
+  slowMode: null as { interval: string | null; countdown: string | null } | null,
+  draft: '',
   gamesNav: null as { visible: boolean; count: number; active: boolean } | null,
   portal: null as unknown,
   stage: null as unknown,
@@ -72,7 +74,9 @@ const ui = {
 
 vi.mock('../lobby/LobbyUI', () => ({
   default: class {
-    setOnMessageCallback() {}
+    setOnMessageCallback(cb: (message: string) => void) {
+      (ui as any).message = cb;
+    }
     setOnArtCallback(cb: (id: string) => void) {
       (ui as any).sendArt = cb;
     }
@@ -134,6 +138,12 @@ vi.mock('../lobby/LobbyUI', () => ({
     }
     setComposerBlocked(reason: string | null) {
       ui.blocked = reason;
+    }
+    setSlowMode(interval: string | null, countdown: string | null) {
+      ui.slowMode = { interval, countdown };
+    }
+    restoreDraft(text: string) {
+      ui.draft = text;
     }
     removeMessage(id: number) {
       ui.messages = ui.messages.filter(m => m.id !== id);
@@ -291,6 +301,8 @@ describe('LobbyState room flow', () => {
     ui.canManage = false;
     ui.canCreate = false;
     ui.blocked = null;
+    ui.slowMode = null;
+    ui.draft = '';
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
@@ -426,6 +438,8 @@ describe('LobbyState chat history and members', () => {
     ui.members = [];
     ui.canManage = false;
     ui.blocked = null;
+    ui.slowMode = null;
+    ui.draft = '';
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
@@ -584,11 +598,15 @@ describe('LobbyState chat history and members', () => {
       defaults?: number;
       admins?: [number, number, string][];
       restrictions?: [number, number, boolean, number][];
+      slowModeSeconds?: number;
+      profanityFilter?: boolean;
     }
   ): ChannelPermissionsEvent {
     const info = new ChannelPermissionsInfo();
     info.roomId = roomId;
     info.defaultPermissions = opts.defaults ?? 3;
+    info.slowModeSeconds = opts.slowModeSeconds ?? 0;
+    info.profanityFilter = opts.profanityFilter ?? false;
     info.admins = (opts.admins ?? []).map(([userId, rights, title]) =>
       Object.assign(new ChannelAdminInfo(), { userId, rights, title })
     );
@@ -673,6 +691,62 @@ describe('LobbyState chat history and members', () => {
     refused.error = 'links_forbidden';
     client.onModerationResultEvent(refused);
     expect(ui.calls).toContain('system:В этом канале нельзя отправлять ссылки');
+  });
+
+  it('an obscene message is refused with a warning and comes back into the composer', async () => {
+    const { client } = await inLobby();
+    (ui as any).message('ну и пиздец');
+    const { ModerationResultEvent } = await import('../network/protocol/ModerationResultEvent');
+    const refused = Object.assign(new ModerationResultEvent(), {
+      action: 6,
+      success: false,
+      error: 'profanity',
+      roomId: 'lobby',
+    });
+    client.onModerationResultEvent(refused);
+    expect(ui.calls.some(c => c.startsWith('system:Сообщение не отправлено'))).toBe(true);
+    expect(ui.draft).toBe('ну и пиздец');
+  });
+
+  it('slow mode: the hint, a countdown after our message or a refusal, none for admins', async () => {
+    vi.useFakeTimers();
+    try {
+      const { client } = await inLobby();
+      client.onChannelPermissionsEvent(permissions('lobby', { slowModeSeconds: 10 }));
+      expect(ui.slowMode).toEqual({ interval: '10 с', countdown: null });
+
+      const own = Object.assign(new ChatMessageEvent(), { id: 50, userId: 1, message: 'привет' });
+      client.onChatMessageEvent(own);
+      expect(ui.slowMode).toEqual({ interval: '10 с', countdown: '0:10' });
+      vi.advanceTimersByTime(4000);
+      expect(ui.slowMode?.countdown).toBe('0:06');
+      vi.advanceTimersByTime(6000);
+      expect(ui.slowMode?.countdown).toBeNull();
+
+      // Another tab of ours wrote meanwhile: the server says how long is left.
+      (ui as any).message('ещё');
+      const { ModerationResultEvent } = await import('../network/protocol/ModerationResultEvent');
+      client.onModerationResultEvent(
+        Object.assign(new ModerationResultEvent(), {
+          action: 6,
+          success: false,
+          error: 'slow_mode',
+          roomId: 'lobby',
+          waitSeconds: 7,
+        })
+      );
+      expect(ui.slowMode?.countdown).toBe('0:07');
+      expect(ui.draft).toBe('ещё');
+      expect(ui.calls.some(c => c.startsWith('system:'))).toBe(false);
+
+      // Made an admin of the channel: not held.
+      client.onChannelPermissionsEvent(
+        permissions('lobby', { slowModeSeconds: 10, admins: [[1, 1, '']] })
+      );
+      expect(ui.slowMode).toEqual({ interval: null, countdown: null });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a server admin may create channels; a private one is marked and entered once created', async () => {

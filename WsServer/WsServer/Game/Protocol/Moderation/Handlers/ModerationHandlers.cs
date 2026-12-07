@@ -24,6 +24,12 @@ public class SetChannelDefaultsRequestHandler(ModerationService moderation) : Re
         => moderation.SetDefaults(clientId, request.RoomId ?? string.Empty, request.DefaultPermissions);
 }
 
+public class SetChannelChatRulesRequestHandler(ModerationService moderation) : RequestHandlerBase<SetChannelChatRulesRequest>
+{
+    protected override void Handle(uint clientId, SetChannelChatRulesRequest request)
+        => moderation.SetChatRules(clientId, request.RoomId ?? string.Empty, request.SlowModeSeconds, request.ProfanityFilter);
+}
+
 public class SetServerAdminRequestHandler(ModerationService moderation) : RequestHandlerBase<SetServerAdminRequest>
 {
     protected override void Handle(uint clientId, SetServerAdminRequest request)

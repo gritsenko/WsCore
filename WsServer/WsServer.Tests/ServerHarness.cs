@@ -30,6 +30,8 @@ internal sealed class ServerHarness : IAsyncDisposable
             o.HeartbeatIntervalSeconds = 0;
             o.PresenceFlushIntervalSeconds = 0;
             o.AccountRequestCooldownSeconds = 0;
+            o.ProfileChangeCooldownBaseSeconds = 0; // ProfileCooldownTests turn it on
+            o.HomeRoomSlowModeSeconds = 0; // ChatRulesTests turn it on
             o.PasswordHashIterations = 1000; // real hashing, test-speed cost
             configure?.Invoke(o);
         }, services);

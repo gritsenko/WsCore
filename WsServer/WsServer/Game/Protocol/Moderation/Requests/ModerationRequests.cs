@@ -50,6 +50,21 @@ public partial class SetChannelDefaultsRequest : IClientRequest
     public byte DefaultPermissions;
 }
 
+/// <summary>
+/// Sets a channel's slow mode (one of <c>ModerationService.SlowModeChoices</c> seconds, 0 =
+/// off) and obscenity filter. Needs the RestrictMembers right.
+/// </summary>
+[GenerateTypeScript]
+[MemoryPackable]
+public partial class SetChannelChatRulesRequest : IClientRequest
+{
+    public static byte TypeId => 128;
+
+    public string RoomId = string.Empty;
+    public int SlowModeSeconds;
+    public bool ProfanityFilter;
+}
+
 /// <summary>Makes a (claimed) user a server admin, or not. Server admins only.</summary>
 [GenerateTypeScript]
 [MemoryPackable]

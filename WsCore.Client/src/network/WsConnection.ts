@@ -26,6 +26,7 @@ export enum ServerEventType {
   PresenceSnapshotEvent = 110,
   PresenceUpdateEvent = 111,
   AccountResultEvent = 112,
+  ProfileCooldownEvent = 113,
   PushConfigEvent = 130,
   VoiceJoinResultEvent = 140,
   VoiceLeftEvent = 141,
@@ -62,6 +63,7 @@ export enum ClientMessageType {
   SetChannelAdminRequest = 120,
   SetChannelRestrictionRequest = 121,
   SetChannelDefaultsRequest = 122,
+  SetChannelChatRulesRequest = 128,
   SetServerAdminRequest = 123,
   CreateChannelRequest = 124,
   UpdateChannelRequest = 125,
@@ -134,6 +136,7 @@ import { SetAwayRequest } from './protocol/SetAwayRequest';
 import { PresenceSnapshotEvent } from './protocol/PresenceSnapshotEvent';
 import { PresenceUpdateEvent } from './protocol/PresenceUpdateEvent';
 import { AccountResultEvent } from './protocol/AccountResultEvent';
+import { ProfileCooldownEvent } from './protocol/ProfileCooldownEvent';
 import { ClaimAccountRequest } from './protocol/ClaimAccountRequest';
 import { LoginRequest } from './protocol/LoginRequest';
 import { LogoutRequest } from './protocol/LogoutRequest';
@@ -148,6 +151,7 @@ import { DeleteChatMessageRequest } from './protocol/DeleteChatMessageRequest';
 import { SetChannelAdminRequest } from './protocol/SetChannelAdminRequest';
 import { SetChannelRestrictionRequest } from './protocol/SetChannelRestrictionRequest';
 import { SetChannelDefaultsRequest } from './protocol/SetChannelDefaultsRequest';
+import { SetChannelChatRulesRequest } from './protocol/SetChannelChatRulesRequest';
 import { SetServerAdminRequest } from './protocol/SetServerAdminRequest';
 import { CreateChannelRequest } from './protocol/CreateChannelRequest';
 import { UpdateChannelRequest } from './protocol/UpdateChannelRequest';
@@ -218,6 +222,7 @@ export interface ServerEventHandlers {
   onPresenceSnapshotEvent(msg: PresenceSnapshotEvent): void;
   onPresenceUpdateEvent(msg: PresenceUpdateEvent): void;
   onAccountResultEvent(msg: AccountResultEvent): void;
+  onProfileCooldownEvent(msg: ProfileCooldownEvent): void;
   onPushConfigEvent(msg: PushConfigEvent): void;
   onVoiceJoinResultEvent(msg: VoiceJoinResultEvent): void;
   onVoiceLeftEvent(msg: VoiceLeftEvent): void;
@@ -324,6 +329,9 @@ export const SERVER_EVENT_ROUTES: { readonly [K in ServerEventType]: ServerEvent
   ),
   [ServerEventType.AccountResultEvent]: route(AccountResultEvent, (h, m) =>
     h.onAccountResultEvent(m)
+  ),
+  [ServerEventType.ProfileCooldownEvent]: route(ProfileCooldownEvent, (h, m) =>
+    h.onProfileCooldownEvent(m)
   ),
   [ServerEventType.PushConfigEvent]: route(PushConfigEvent, (h, m) => h.onPushConfigEvent(m)),
   [ServerEventType.VoiceJoinResultEvent]: route(VoiceJoinResultEvent, (h, m) =>
@@ -438,6 +446,7 @@ export default class WsConnection<T extends IPlayer = IPlayer> implements Server
   onPresenceSnapshotEvent(_msg: PresenceSnapshotEvent): void {}
   onPresenceUpdateEvent(_msg: PresenceUpdateEvent): void {}
   onAccountResultEvent(_msg: AccountResultEvent): void {}
+  onProfileCooldownEvent(_msg: ProfileCooldownEvent): void {}
   onPushConfigEvent(_msg: PushConfigEvent): void {}
   onVoiceJoinResultEvent(_msg: VoiceJoinResultEvent): void {}
   onVoiceLeftEvent(_msg: VoiceLeftEvent): void {}
@@ -862,6 +871,21 @@ export default class WsConnection<T extends IPlayer = IPlayer> implements Server
     this.sendMessage(
       ClientMessageType.SetChannelRestrictionRequest,
       SetChannelRestrictionRequest.serialize(request)
+    );
+  }
+
+  sendSetChannelChatRulesRequest(
+    roomId: string,
+    slowModeSeconds: number,
+    profanityFilter: boolean
+  ): void {
+    const request = new SetChannelChatRulesRequest();
+    request.roomId = roomId;
+    request.slowModeSeconds = slowModeSeconds;
+    request.profanityFilter = profanityFilter;
+    this.sendMessage(
+      ClientMessageType.SetChannelChatRulesRequest,
+      SetChannelChatRulesRequest.serialize(request)
     );
   }
 

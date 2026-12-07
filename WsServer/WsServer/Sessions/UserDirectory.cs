@@ -38,6 +38,13 @@ public sealed class UserAccount(uint id, string name, long lastSeenMs)
     /// <summary>Hidden from others on every leaderboard (they still see their own rows).</summary>
     public bool LeaderboardHidden { get; set; }
 
+    /// <summary>The escalating waits between renames / avatar changes (in memory: a restart forgives).</summary>
+    public ChangeCooldown NameCooldown { get; } = new();
+    public ChangeCooldown AvatarCooldown { get; } = new();
+
+    /// <summary>When this user last wrote in each channel (unix ms) — for slow mode, across all their tabs.</summary>
+    public Dictionary<string, long> LastMessageMs { get; } = new();
+
     /// <summary>Live connections of this user (empty = offline).</summary>
     public List<ClientSession> Sessions { get; } = new();
 

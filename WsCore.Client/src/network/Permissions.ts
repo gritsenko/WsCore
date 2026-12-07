@@ -45,6 +45,7 @@ export enum ModerationAction {
   UpdateChannel = 8,
   DeleteChannel = 9,
   SetAccess = 10,
+  SetChatRules = 11,
 }
 
 export interface ModerationResult {
@@ -54,6 +55,8 @@ export interface ModerationResult {
   error: string | null;
   /** The channel the action was about (for CreateChannel: the new channel). */
   roomId: string | null;
+  /** A `slow_mode` refusal: seconds until we may write there again. */
+  waitSeconds: number;
 }
 
 export interface ChannelAdmin {
@@ -81,6 +84,10 @@ export interface ChannelPermissions {
   isPrivate: boolean;
   /** The users given access (meaningful while private). */
   members: Set<number>;
+  /** Seconds a member waits between two messages (0 = off); admins are exempt. */
+  slowModeSeconds: number;
+  /** Messages with obscene words are refused (admins included). */
+  profanityFilter: boolean;
 }
 
 /** Whoever the rules are asked about: a user id plus whether they are a server admin. */
@@ -117,6 +124,8 @@ export class PermissionStore {
         restrictions: new Map(),
         isPrivate: false,
         members: new Set(),
+        slowModeSeconds: 0,
+        profanityFilter: false,
       }
     );
   }
@@ -204,6 +213,10 @@ export const MODERATION_ERRORS: Record<string, string> = {
   bad_name: 'Укажите название канала',
   too_many: 'Создано слишком много каналов',
   built_in: 'Встроенный канал нельзя изменить или удалить',
+  profanity:
+    'Сообщение не отправлено: в этом канале запрещена ненормативная лексика. Пожалуйста, перефразируйте',
+  slow_mode: 'В канале включён медленный режим — подождите немного',
+  bad_value: 'Недопустимое значение',
 };
 
 export function describeModerationError(error: string | null): string {

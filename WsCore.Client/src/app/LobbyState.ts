@@ -25,6 +25,8 @@ import {
   formatUntil,
 } from '../network/Permissions';
 import { prepareAvatar } from '../utils/AvatarImage';
+import { describeCooldown, formatWait, waitMs } from '../network/ProfileCooldown';
+import { formatCountdown, formatInterval } from '../network/SlowMode';
 import { Unsubscribe } from '../utils/Emitter';
 import { RoomUsersUpdateEvent } from '../network/protocol/RoomUsersUpdateEvent';
 import { CommunicationMode } from '../network/rooms/CommunicationMode';
@@ -156,6 +158,8 @@ const ACCOUNT_ERRORS: Record<string, string> = {
   too_fast: 'Слишком часто — попробуйте через секунду',
   busy: 'Предыдущий запрос ещё выполняется',
   invalid_image: 'Не удалось сохранить изображение',
+  cooldown: 'Слишком часто — подождите немного',
+  profanity: 'Нельзя: ненормативная лексика',
 };
 
 const ACCOUNT_SECTIONS: Record<AccountAction, ProfileSection> = {
@@ -164,12 +168,14 @@ const ACCOUNT_SECTIONS: Record<AccountAction, ProfileSection> = {
   [AccountAction.Logout]: 'account',
   [AccountAction.Profile]: 'profile',
   [AccountAction.Avatar]: 'avatar',
+  [AccountAction.Rename]: 'profile',
 };
 
 const MODERATION_DONE: Partial<Record<ModerationAction, string>> = {
   [ModerationAction.SetAdmin]: 'Права администратора обновлены',
   [ModerationAction.Restrict]: 'Ограничения обновлены',
   [ModerationAction.SetDefaults]: 'Разрешения канала сохранены',
+  [ModerationAction.SetChatRules]: 'Настройки чата сохранены',
   [ModerationAction.SetServerAdmin]: 'Роль администратора сервера обновлена',
   [ModerationAction.UpdateChannel]: 'Канал сохранён',
   [ModerationAction.SetAccess]: 'Доступ обновлён',
@@ -201,6 +207,7 @@ const ACCOUNT_DONE: Partial<Record<AccountAction, string>> = {
   [AccountAction.Claim]: 'Аккаунт закреплён',
   [AccountAction.Profile]: 'Сохранено',
   [AccountAction.Avatar]: 'Аватар обновлён',
+  [AccountAction.Rename]: 'Сохранено',
 };
 
 export default class LobbyState {
@@ -209,6 +216,12 @@ export default class LobbyState {
   private ui!: LobbyUI;
   private unsubs: Unsubscribe[] = [];
   private profile: ProfileDialog | null = null;
+  /** Ticks the composer's slow-mode countdown while there is one. */
+  private slowModeTimer: ReturnType<typeof setInterval> | null = null;
+  /** The last text we sent: put back in the composer if the server refuses it. */
+  private lastSentText = '';
+  /** Keeps the profile's "change again in N min" lines current while it is open. */
+  private profileTimer: ReturnType<typeof setInterval> | null = null;
   private voiceSettings: VoiceSettingsDialog | null = null;
   /** The devices the voice settings list (null = being listed). */
   private voiceDevices: VoiceDevices | null = null;
@@ -282,7 +295,10 @@ export default class LobbyState {
     // Build the UI here (not in the constructor) so the outgoing state has already
     // torn down its own DOM by the time transitionTo() calls enter().
     this.ui = new LobbyUI();
-    this.ui.setOnMessageCallback(message => this.client.sendChatMessageRequest(message));
+    this.ui.setOnMessageCallback(message => {
+      this.lastSentText = message;
+      this.client.sendChatMessageRequest(message);
+    });
     this.ui.setOnArtCallback(artId => this.client.sendChatArtRequest(artId));
     this.ui.setOnRoomJoinCallback(roomId => {
       this.closePortal();
@@ -358,6 +374,7 @@ export default class LobbyState {
       }),
       this.client.on('moderation', result => this.handleModeration(result)),
       this.client.on('account', result => this.handleAccount(result)),
+      this.client.on('profileCooldowns', () => this.profile?.update(this.profileView())),
       this.client.on('apiTokens', result => {
         this.apiTokens = result.tokens;
         if (result.newToken) this.newApiToken = result.newToken;
@@ -423,6 +440,8 @@ export default class LobbyState {
   exit(): void {
     for (const off of this.unsubs) off();
     this.unsubs = [];
+    if (this.slowModeTimer) clearInterval(this.slowModeTimer);
+    this.slowModeTimer = null;
     this.stopGame();
     this.closeEditor();
     this.closeProfile();
@@ -546,6 +565,7 @@ export default class LobbyState {
         : 'В этом канале писать могут только администраторы';
     }
     this.ui.setComposerBlocked(blocked);
+    this.updateSlowMode();
 
     if (this.channelDialog) {
       const shown = this.channelDialog.roomId;
@@ -562,7 +582,10 @@ export default class LobbyState {
   }
 
   private handleChat(roomId: string, entry: ChatEntry): void {
-    if (roomId === this.ui.getCurrentRoomId()) this.ui.appendMessages([this.toMessage(entry)]);
+    if (roomId !== this.ui.getCurrentRoomId()) return;
+    this.ui.appendMessages([this.toMessage(entry)]);
+    // Ours (from any tab) starts the slow-mode countdown.
+    if (entry.userId && entry.userId === this.client.myUserId) this.updateSlowMode();
   }
 
   private handleChatHistory(roomId: string, change: ChatLogChange): void {
@@ -842,6 +865,8 @@ export default class LobbyState {
 
   private profileView(): ProfileView {
     const me = this.client.me;
+    const cooldowns = this.client.profileCooldowns;
+    const now = Date.now();
     return {
       name: me?.name ?? this.client.myPlayerName,
       about: me?.about ?? '',
@@ -853,6 +878,9 @@ export default class LobbyState {
       apiTokens: me?.isAdmin ? this.apiTokens : null,
       leaderboardHidden: this.client.leaderboardHidden,
       voice: this.voice !== null,
+      nameHint: describeCooldown(cooldowns, 'name', now),
+      avatarHint: describeCooldown(cooldowns, 'avatar', now),
+      avatarLocked: cooldowns !== null && waitMs(cooldowns.avatar, now) > 0,
       newApiToken: this.newApiToken,
       agentMcpUrl: this.client.serverPathUrl('/agent/mcp') ?? '/agent/mcp',
     };
@@ -891,6 +919,8 @@ export default class LobbyState {
       myRights: permissions.rightsOf(me, roomId),
       iAmServerAdmin: me?.isAdmin ?? false,
       defaults: permissions.channel(roomId).defaults,
+      slowModeSeconds: permissions.channel(roomId).slowModeSeconds,
+      profanityFilter: permissions.channel(roomId).profanityFilter,
       users,
       channels: client.roomManager
         .getAllRooms()
@@ -910,6 +940,7 @@ export default class LobbyState {
     const shown = () => this.channelDialog?.roomId ?? roomId;
     this.channelDialog = new ChannelDialog(this.channelView(roomId), {
       onSetDefaults: defaults => client.setChannelDefaults(shown(), defaults),
+      onSetChatRules: (slowMode, filter) => client.setChannelChatRules(shown(), slowMode, filter),
       onSetAdmin: (userId, rights, title) => client.setChannelAdmin(shown(), userId, rights, title),
       onRestrict: (userId, denied, banned, seconds) =>
         client.restrictMember(shown(), userId, denied, banned, seconds),
@@ -944,9 +975,38 @@ export default class LobbyState {
     this.createChannelDialog = null;
   }
 
+  /** The composer's slow-mode hint and countdown for the current room. */
+  private updateSlowMode(): void {
+    const roomId = this.ui.getCurrentRoomId();
+    const client = this.client;
+    const interval = roomId ? client.permissions.channel(roomId).slowModeSeconds : 0;
+    const exempt = !roomId || client.permissions.rightsOf(client.subject, roomId) !== 0;
+    const wait = roomId ? client.slowModeWaitMs(roomId) : 0;
+    this.ui.setSlowMode(
+      interval > 0 && !exempt ? formatInterval(interval) : null,
+      wait > 0 ? formatCountdown(wait) : null
+    );
+    if (wait > 0 && !this.slowModeTimer)
+      this.slowModeTimer = setInterval(() => this.updateSlowMode(), 250);
+    else if (wait <= 0 && this.slowModeTimer) {
+      clearInterval(this.slowModeTimer);
+      this.slowModeTimer = null;
+    }
+  }
+
   private handleModeration(result: ModerationResult): void {
     switch (result.action) {
       case ModerationAction.SendMessage:
+        if (result.success) return;
+        // The words are ours to fix: the message goes back into the composer.
+        if (result.error === 'profanity' || result.error === 'slow_mode')
+          this.ui.restoreDraft(this.lastSentText);
+        if (result.error === 'slow_mode') {
+          this.updateSlowMode(); // the countdown says it
+          return;
+        }
+        this.ui.addSystemMessage(describeModerationError(result.error));
+        return;
       case ModerationAction.DeleteMessage:
         // Refused chat actions are told in the chat itself.
         if (!result.success) this.ui.addSystemMessage(describeModerationError(result.error));
@@ -975,6 +1035,7 @@ export default class LobbyState {
 
   private openProfile(): void {
     if (this.profile) return;
+    this.profileTimer = setInterval(() => this.profile?.update(this.profileView()), 15_000);
     this.apiTokens = null;
     this.apiTokensRequested = false;
     this.newApiToken = '';
@@ -983,10 +1044,12 @@ export default class LobbyState {
       onSave: (name, about) => {
         // The name is renamed through the usual request (it is announced by presence);
         // "about" is the one that is answered — and rate-limited — as a profile change.
+        // A rename is answered too (it may be refused while cooling down); it goes last,
+        // so its answer is the one the status line ends on.
         const view = this.profileView();
-        if (name !== view.name) this.client.rename(name);
         if (about !== view.about) this.client.setAbout(about);
-        else this.profile?.showStatus('profile', 'Сохранено');
+        if (name !== view.name) this.client.rename(name);
+        else if (about === view.about) this.profile?.showStatus('profile', 'Сохранено');
       },
       onAvatarPicked: file => void this.uploadAvatar(file),
       onAvatarRemoved: () => this.client.setAvatar(null),
@@ -1418,6 +1481,8 @@ export default class LobbyState {
   private closeProfile(): void {
     this.profile?.destroy();
     this.profile = null;
+    if (this.profileTimer) clearInterval(this.profileTimer);
+    this.profileTimer = null;
     this.newApiToken = ''; // shown once
   }
 
@@ -1434,11 +1499,28 @@ export default class LobbyState {
   }
 
   private handleAccount(result: AccountResult): void {
+    // An obscene name is refused even when it came from the entry form (no dialog open).
+    if (!this.profile && result.action === AccountAction.Rename && result.error === 'profanity') {
+      this.ui.addSystemMessage('Имя не принято: ненормативная лексика. Выберите другое в профиле');
+      return;
+    }
     if (!this.profile) return;
     const section = ACCOUNT_SECTIONS[result.action];
     if (result.success) {
       this.profile.update(this.profileView()); // a claim turns the form into "claimed"
       this.profile.showStatus(section, ACCOUNT_DONE[result.action] ?? '');
+    } else if (result.error === 'cooldown') {
+      const kind = result.action === AccountAction.Avatar ? 'avatar' : 'name';
+      const cooldown = this.client.profileCooldowns?.[kind];
+      const wait = cooldown ? waitMs(cooldown, Date.now()) : 0;
+      const what = kind === 'name' ? 'Имя' : 'Аватар';
+      this.profile.showStatus(
+        section,
+        wait > 0
+          ? `${what} можно будет сменить через ${formatWait(wait)}`
+          : ACCOUNT_ERRORS.cooldown,
+        true
+      );
     } else {
       const text = ACCOUNT_ERRORS[result.error ?? ''] ?? 'Не получилось. Попробуйте ещё раз';
       this.profile.showStatus(section, text, true);

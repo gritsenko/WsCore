@@ -52,18 +52,23 @@ public sealed class ChannelPermissions
         public bool IsPrivate;
         public bool IsVoice;
         public long CreatedMs;
+        // Chat rules; null = the channel's default (see SlowModeSeconds / ProfanityFilter).
+        public int? SlowModeSeconds;
+        public bool? ProfanityFilter;
         public readonly Dictionary<uint, ChannelMember> Members = new();
     }
 
     private readonly IChatStorage _storage;
+    private readonly GameServerOptions _options;
     private readonly Dictionary<string, Channel> _channels = new();
 
     /// <summary>Replaceable in tests (restriction expiry).</summary>
     public Func<long> NowMs { get; set; } = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-    public ChannelPermissions(IChatStorage storage, StorageSnapshot snapshot)
+    public ChannelPermissions(IChatStorage storage, StorageSnapshot snapshot, GameServerOptions options)
     {
         _storage = storage;
+        _options = options;
         foreach (var c in snapshot.Channels)
         {
             var channel = Get(c.RoomId);
@@ -72,6 +77,8 @@ public sealed class ChannelPermissions
             channel.IsPrivate = c.Name != null && c.IsPrivate;
             channel.CreatedMs = c.CreatedMs;
             channel.IsVoice = c.Name != null && c.IsVoice;
+            channel.SlowModeSeconds = c.SlowModeSeconds;
+            channel.ProfanityFilter = c.ProfanityFilter;
         }
         foreach (var m in snapshot.ChannelMembers)
         {
@@ -140,6 +147,19 @@ public sealed class ChannelPermissions
     public byte DefaultPermissions(string roomId)
         => _channels.TryGetValue(roomId, out var c) ? c.DefaultPermissions : MemberPermissions.All;
 
+    /// <summary>
+    /// Seconds a member must wait between two messages in the channel (0 = off). Admins
+    /// are not held to it. The home room starts with it on.
+    /// </summary>
+    public int SlowModeSeconds(string roomId)
+        => (_channels.TryGetValue(roomId, out var c) ? c.SlowModeSeconds : null)
+            ?? (roomId == SessionManager.DefaultRoomId ? Math.Max(0, _options.HomeRoomSlowModeSeconds) : 0);
+
+    /// <summary>Messages with obscene words are refused in the channel (everyone's). The home room starts with it on.</summary>
+    public bool ProfanityFilter(string roomId)
+        => (_channels.TryGetValue(roomId, out var c) ? c.ProfanityFilter : null)
+            ?? (roomId == SessionManager.DefaultRoomId && _options.HomeRoomProfanityFilter);
+
     public ChannelMember? Member(string roomId, uint userId)
         => _channels.TryGetValue(roomId, out var c) ? c.Members.GetValueOrDefault(userId) : null;
 
@@ -178,6 +198,15 @@ public sealed class ChannelPermissions
     {
         var channel = Get(roomId);
         channel.DefaultPermissions = (byte)(permissions & MemberPermissions.All);
+        SaveChannel(roomId, channel);
+    }
+
+    /// <summary>Sets the channel's slow mode and obscenity filter.</summary>
+    public void SetChatRules(string roomId, int slowModeSeconds, bool profanityFilter)
+    {
+        var channel = Get(roomId);
+        channel.SlowModeSeconds = Math.Max(0, slowModeSeconds);
+        channel.ProfanityFilter = profanityFilter;
         SaveChannel(roomId, channel);
     }
 
@@ -223,6 +252,8 @@ public sealed class ChannelPermissions
             IsPrivate = channel.IsPrivate,
             CreatedMs = channel.CreatedMs,
             IsVoice = channel.IsVoice,
+            SlowModeSeconds = channel.SlowModeSeconds,
+            ProfanityFilter = channel.ProfanityFilter,
         });
 
     /// <summary>Promotes / updates (rights != 0) or demotes (rights == 0). Promoting lifts any restriction.</summary>
@@ -296,6 +327,7 @@ public sealed class ChannelPermissions
         var info = new ChannelPermissionsInfo
         {
             RoomId = roomId, DefaultPermissions = DefaultPermissions(roomId), IsPrivate = IsPrivate(roomId),
+            SlowModeSeconds = SlowModeSeconds(roomId), ProfanityFilter = ProfanityFilter(roomId),
         };
         if (!_channels.TryGetValue(roomId, out var channel))
             return info;

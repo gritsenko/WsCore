@@ -1,5 +1,6 @@
 import { createAvatar, el } from './LobbyUI';
 import { ChannelRight, MemberPermission, formatUntil } from '../network/Permissions';
+import { SLOW_MODE_CHOICES, formatInterval } from '../network/SlowMode';
 
 /** A known user as the channel dialog shows them. */
 export interface ChannelUser {
@@ -32,6 +33,10 @@ export interface ChannelDialogView {
   iAmServerAdmin: boolean;
   /** MemberPermission flags every member has. */
   defaults: number;
+  /** Seconds a member waits between messages (0 = off). */
+  slowModeSeconds: number;
+  /** Messages with obscene words are refused. */
+  profanityFilter: boolean;
   /** Every known user. */
   users: ChannelUser[];
   /** The channels we may manage (a picker switches between them when there are several). */
@@ -40,6 +45,7 @@ export interface ChannelDialogView {
 
 export interface ChannelDialogHandlers {
   onSetDefaults(defaults: number): void;
+  onSetChatRules(slowModeSeconds: number, profanityFilter: boolean): void;
   onSetAdmin(userId: number, rights: number, title: string): void;
   onRestrict(userId: number, denied: number, banned: boolean, durationSeconds: number): void;
   onSetServerAdmin(userId: number, isAdmin: boolean): void;
@@ -292,7 +298,8 @@ export default class ChannelDialog {
     const base = `${v.roomId}|${v.myRights}|${v.iAmServerAdmin}|${v.isPrivate}|${v.isCreated}|${JSON.stringify(this.page)}`;
     switch (this.page.kind) {
       case 'tab':
-        if (this.tab === 'permissions') return `${base}|${this.tab}|${v.defaults}`;
+        if (this.tab === 'permissions')
+          return `${base}|${this.tab}|${v.defaults}|${v.slowModeSeconds}|${v.profanityFilter}`;
         if (this.tab === 'settings') return `${base}|${this.tab}|${v.roomName}`;
         if (this.tab === 'access')
           return `${base}|${this.tab}|${JSON.stringify(v.users.filter(u => u.hasAccess).map(u => [u.userId, u.name, u.login, u.avatarUrl]))}`;
@@ -394,7 +401,54 @@ export default class ChannelDialog {
         el('div', 'lobby-dialog-hint', 'Менять разрешения может администратор с правом блокировки.')
       );
     }
+    children.push(...this.chatRules(editable));
     this.body.replaceChildren(...children);
+  }
+
+  // Slow mode + the obscenity filter: their own save (one request each, as the server
+  // rate-limits moderation requests).
+  private chatRules(editable: boolean): Node[] {
+    const v = this.view;
+    const slowMode = el('select', 'lobby-dialog-input lobby-channel-select');
+    slowMode.id = 'lobby-channel-slow-mode';
+    slowMode.disabled = !editable;
+    const choices = SLOW_MODE_CHOICES.includes(v.slowModeSeconds)
+      ? SLOW_MODE_CHOICES
+      : [...SLOW_MODE_CHOICES, v.slowModeSeconds].sort((a, b) => a - b);
+    for (const seconds of choices) {
+      const option = el(
+        'option',
+        undefined,
+        seconds ? `раз в ${formatInterval(seconds)}` : 'выключен'
+      );
+      option.value = String(seconds);
+      option.selected = seconds === v.slowModeSeconds;
+      slowMode.appendChild(option);
+    }
+    const filter = checkbox(
+      'Фильтр ненормативной лексики',
+      v.profanityFilter,
+      !editable,
+      'Сообщения с матом не отправляются — и у администраторов тоже'
+    );
+    filter.input.id = 'lobby-channel-profanity';
+    const children: Node[] = [
+      sectionTitle('Чат'),
+      el('label', 'lobby-dialog-label', 'Медленный режим'),
+      slowMode,
+      hint('Как часто каждый участник может писать. На администраторов не действует.'),
+      filter.row,
+    ];
+    if (editable) {
+      children.push(
+        buttonRow(
+          button('Сохранить', 'primary', () =>
+            this.handlers.onSetChatRules(Number(slowMode.value), filter.input.checked)
+          )
+        )
+      );
+    }
+    return children;
   }
 
   private renderAdmins(): void {

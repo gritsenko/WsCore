@@ -10,6 +10,8 @@ export class ChannelPermissionsInfo {
     restrictions: (ChannelRestrictionInfo | null)[] | null;
     isPrivate: boolean;
     members: number[] | null;
+    slowModeSeconds: number;
+    profanityFilter: boolean;
 
     constructor() {
         this.roomId = null;
@@ -18,6 +20,8 @@ export class ChannelPermissionsInfo {
         this.restrictions = null;
         this.isPrivate = false;
         this.members = null;
+        this.slowModeSeconds = 0;
+        this.profanityFilter = false;
 
     }
 
@@ -33,13 +37,15 @@ export class ChannelPermissionsInfo {
             return;
         }
 
-        writer.writeObjectHeader(6);
+        writer.writeObjectHeader(8);
         writer.writeString(value.roomId);
         writer.writeUint8(value.defaultPermissions);
         writer.writeArray(value.admins, (writer, x) => ChannelAdminInfo.serializeCore(writer, x));
         writer.writeArray(value.restrictions, (writer, x) => ChannelRestrictionInfo.serializeCore(writer, x));
         writer.writeBoolean(value.isPrivate);
         writer.writeArray(value.members, (writer, x) => writer.writeUint32(x));
+        writer.writeInt32(value.slowModeSeconds);
+        writer.writeBoolean(value.profanityFilter);
 
     }
 
@@ -64,16 +70,18 @@ export class ChannelPermissionsInfo {
         }
 
         const value = new ChannelPermissionsInfo();
-        if (count == 6) {
+        if (count == 8) {
             value.roomId = reader.readString();
             value.defaultPermissions = reader.readUint8();
             value.admins = reader.readArray(reader => ChannelAdminInfo.deserializeCore(reader));
             value.restrictions = reader.readArray(reader => ChannelRestrictionInfo.deserializeCore(reader));
             value.isPrivate = reader.readBoolean();
             value.members = reader.readArray(reader => reader.readUint32());
+            value.slowModeSeconds = reader.readInt32();
+            value.profanityFilter = reader.readBoolean();
 
         }
-        else if (count > 6) {
+        else if (count > 8) {
             throw new Error("Current object's property count is larger than type schema, can't deserialize about versioning.");
         }
         else {
@@ -84,6 +92,8 @@ export class ChannelPermissionsInfo {
             value.restrictions = reader.readArray(reader => ChannelRestrictionInfo.deserializeCore(reader)); if (count == 4) return value;
             value.isPrivate = reader.readBoolean(); if (count == 5) return value;
             value.members = reader.readArray(reader => reader.readUint32()); if (count == 6) return value;
+            value.slowModeSeconds = reader.readInt32(); if (count == 7) return value;
+            value.profanityFilter = reader.readBoolean(); if (count == 8) return value;
 
         }
         return value;

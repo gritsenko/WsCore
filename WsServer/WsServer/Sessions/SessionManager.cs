@@ -298,6 +298,76 @@ public sealed class SessionManager(
     // ---- identity ---------------------------------------------------------------------
 
     /// <summary>
+    /// A rename the client asked for (SetPlayerNameRequest). An identified user's name is
+    /// under the escalating rename cooldown: a refusal is answered (AccountResultEvent
+    /// "cooldown" + ProfileCooldownEvent) and the name stays. Anonymous connections are
+    /// not limited — they have nothing that outlives the connection to limit. Returns the
+    /// resolved name, or null if nothing was renamed.
+    /// </summary>
+    public string? RequestRename(uint clientId, string requested)
+    {
+        var session = Get(clientId);
+        if (session == null)
+            return null;
+        // Names are seen everywhere, by minors too: an obscene one is never taken.
+        if (ProfanityFilter.Contains(requested))
+        {
+            Fail(session, AccountAction.Rename, AccountError.Profanity);
+            return null;
+        }
+        if (session.User is not { } user)
+            return SetName(clientId, requested);
+
+        var name = string.IsNullOrEmpty(requested) ? ClientSession.DefaultName(clientId) : requested;
+        if (name == user.Name)
+            return SetName(clientId, name); // nothing changes (a tab out of step catches up)
+        if (!UseCooldown(user.NameCooldown))
+        {
+            // The state first: the refusal's wording reads it.
+            messenger.Send(session.Id, BuildProfileCooldown(user));
+            Fail(session, AccountAction.Rename, AccountError.Cooldown);
+            return null;
+        }
+        var resolved = SetName(clientId, name);
+        SendProfileCooldown(user); // before the answer, which the dialog words from it
+        Succeed(session, AccountAction.Rename);
+        return resolved;
+    }
+
+    /// <summary>The monotonic clock (ms) the profile-change cooldowns run on; tests replace it.</summary>
+    public Func<long> CooldownClockMs { get; set; } = () => Environment.TickCount64;
+
+    private long CooldownBaseMs => (long)(options.ProfileChangeCooldownBaseSeconds * 1000);
+    private long CooldownMaxMs => (long)(options.ProfileChangeCooldownMaxSeconds * 1000);
+
+    private bool UseCooldown(ChangeCooldown cooldown)
+        => cooldown.TryUse(CooldownClockMs(), CooldownBaseMs, CooldownMaxMs);
+
+    private ProfileCooldownEvent BuildProfileCooldown(UserAccount user)
+    {
+        var now = CooldownClockMs();
+        long baseMs = CooldownBaseMs, maxMs = CooldownMaxMs;
+        return new ProfileCooldownEvent
+        {
+            BaseSeconds = Math.Max(0, baseMs) / 1000.0,
+            NameWaitSeconds = user.NameCooldown.WaitMs(now) / 1000.0,
+            NameNextSeconds = user.NameCooldown.NextDelayMs(now, baseMs, maxMs) / 1000.0,
+            NameResetSeconds = user.NameCooldown.ResetInMs(now) / 1000.0,
+            AvatarWaitSeconds = user.AvatarCooldown.WaitMs(now) / 1000.0,
+            AvatarNextSeconds = user.AvatarCooldown.NextDelayMs(now, baseMs, maxMs) / 1000.0,
+            AvatarResetSeconds = user.AvatarCooldown.ResetInMs(now) / 1000.0,
+        };
+    }
+
+    // Every tab / device of the user shows the same profile dialog.
+    private void SendProfileCooldown(UserAccount user)
+    {
+        var evt = BuildProfileCooldown(user);
+        foreach (var session in user.Sessions)
+            messenger.Send(session.Id, evt);
+    }
+
+    /// <summary>
     /// Renames the client everywhere it is shown: its session, its room listing and its
     /// avatar (if any). An empty name resets to the default. Returns the resolved name,
     /// or null if the client is gone.
@@ -372,16 +442,33 @@ public sealed class SessionManager(
 
         // Not bound yet → no presence noise from the rename. An empty name keeps what a
         // known user is called.
+        // An obscene name is not taken — neither the one asked for nor one stored before
+        // the filter existed (the connection keeps its default name then); the client is
+        // told after the identify.
+        var nameRefused = false;
+        if (name.Length > 0 && ProfanityFilter.Contains(name))
+        {
+            name = string.Empty;
+            nameRefused = true;
+        }
+        // A known user coming back under another name renames it — under the rename
+        // cooldown, like a SetPlayerNameRequest (else a reconnect would get round it).
+        if (user != null && name.Length > 0 && name != user.Name && !UseCooldown(user.NameCooldown))
+            name = string.Empty;
         if (name.Length > 0)
             SetName(clientId, name);
-        else if (user != null)
+        else if (user != null && !ProfanityFilter.Contains(user.Name))
             SetName(clientId, user.Name);
+        else if (user != null)
+            nameRefused = true;
 
         if (user == null)
             user = users.Create(keyHash, session.Name);
         else
             users.BindKey(keyHash, user); // re-persisted, see UserDirectory.BindKey
         Bind(session, user, keyHash);
+        if (nameRefused)
+            Fail(session, AccountAction.Rename, AccountError.Profanity);
 
         logger.LogInformation("Client {ClientId} identified as user {UserId}", clientId, user.Id);
         return true;
@@ -401,6 +488,7 @@ public sealed class SessionManager(
         PublishPresence(user, announce: false);
         messenger.Send(session.Id, BuildPresenceSnapshot(user));
         messenger.Send(session.Id, BuildChannelPermissions(user));
+        messenger.Send(session.Id, BuildProfileCooldown(user));
         if (push.Keys is { } pushKeys)
             messenger.Send(session.Id, new PushConfigEvent { PublicKey = pushKeys.PublicKey });
         BroadcastPresence(user, exceptClientId: session.Id);
@@ -452,6 +540,11 @@ public sealed class SessionManager(
         if (UserDirectory.NormalizeLogin(login) is not { } normalized)
         {
             Fail(session, action, AccountError.InvalidLogin);
+            return;
+        }
+        if (ProfanityFilter.Contains(normalized))
+        {
+            Fail(session, action, AccountError.Profanity);
             return;
         }
         if (!UserDirectory.IsValidPassword(password))
@@ -594,6 +687,11 @@ public sealed class SessionManager(
         }
 
         about = InputSanitizer.Clean(about, options.MaxAboutLength);
+        if (ProfanityFilter.Contains(about))
+        {
+            Fail(session, action, AccountError.Profanity);
+            return;
+        }
         if (about != user.About)
         {
             user.About = about;
@@ -635,6 +733,15 @@ public sealed class SessionManager(
             return;
         }
 
+        // Removing is always allowed (and starts no wait); a new picture is limited.
+        if (!UseCooldown(user.AvatarCooldown))
+        {
+            // The state first: the refusal's wording reads it.
+            messenger.Send(session.Id, BuildProfileCooldown(user));
+            Fail(session, action, AccountError.Cooldown);
+            return;
+        }
+
         // The version is part of the image URL, which clients cache forever: it must
         // never repeat for a different image — hence time-based rather than a counter
         // (which would restart after the avatar was removed).
@@ -643,6 +750,7 @@ public sealed class SessionManager(
         users.SaveAvatar(user, new StoredAvatar(contentType, image));
         users.Save(user);
         PublishPresence(user);
+        SendProfileCooldown(user);
         Succeed(session, action);
     }
 

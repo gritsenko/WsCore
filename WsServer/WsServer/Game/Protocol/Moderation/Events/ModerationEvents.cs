@@ -45,6 +45,8 @@ public static class ModerationAction
     public const byte UpdateChannel = 8;
     public const byte DeleteChannel = 9;
     public const byte SetAccess = 10;
+    // The channel's slow mode / obscenity filter (SetChannelChatRulesRequest).
+    public const byte SetChatRules = 11;
 }
 
 /// <summary>Machine-readable values of <see cref="ModerationResultEvent.Error"/>.</summary>
@@ -76,6 +78,13 @@ public static class ModerationError
     public const string TooMany = "too_many";
     // A built-in room: it cannot be renamed, made private or deleted.
     public const string BuiltIn = "built_in";
+    // A message with an obscene word in a channel with the filter on.
+    public const string Profanity = "profanity";
+    // Slow mode: the sender wrote in this channel less than its interval ago
+    // (ModerationResultEvent.WaitSeconds says how long is left).
+    public const string SlowMode = "slow_mode";
+    // A value the request may not carry (a slow-mode interval not on the list).
+    public const string BadValue = "bad_value";
 }
 
 /// <summary>A channel admin: their rights and an optional title shown next to their name.</summary>
@@ -126,6 +135,11 @@ public partial class ChannelPermissionsInfo
     // The users given access (meaningful while the channel is private).
     [MemoryPackAllowSerialize]
     public List<uint> Members = new();
+
+    // Seconds a member waits between two messages (0 = off); admins are exempt.
+    public int SlowModeSeconds;
+    // Messages with obscene words are refused (admins included).
+    public bool ProfanityFilter;
 }
 
 /// <summary>
@@ -159,4 +173,6 @@ public partial class ModerationResultEvent : IServerEvent
     public string? Error;
     // The channel the action was about (for CreateChannel: the new channel's id).
     public string? RoomId;
+    // SlowMode: seconds until the sender may write in that channel again.
+    public double WaitSeconds;
 }

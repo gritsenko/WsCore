@@ -102,6 +102,19 @@ public class GameServerOptions
     public int MaxAboutLength { get; set; } = 190;
     // Largest accepted avatar file. Must fit a WebSocket message (WebSocketMaxMessageSizeBytes).
     public int MaxAvatarBytes { get; set; } = 48 * 1024;
+    // Changing the name / the avatar (each counted apart, per user): the first change is
+    // free, then the wait doubles with every change — base, 2 × base … up to the max. A
+    // wait that has run out and stayed unused for as long again ends the streak (see
+    // Sessions/ChangeCooldown). Base 0 = no limit.
+    public double ProfileChangeCooldownBaseSeconds { get; set; } = 5 * 60;
+    public double ProfileChangeCooldownMaxSeconds { get; set; } = 24 * 60 * 60;
+
+    // ---- chat rules ----------------------------------------------------------------------
+
+    // The home room's (lobby) slow mode and obscenity filter until an admin changes them;
+    // every other channel starts with both off.
+    public int HomeRoomSlowModeSeconds { get; set; } = 10;
+    public bool HomeRoomProfanityFilter { get; set; } = true;
 
     /// <summary>
     /// Logins that are always server admins (checked at startup and when an account with

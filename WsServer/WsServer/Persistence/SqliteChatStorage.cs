@@ -171,7 +171,9 @@ public sealed class SqliteChatStorage : IChatStorage
     //   9 — game media: game_media (covers, headers, screenshots; the files are on disk).
     //  10 — ASCII art in chat: messages.art_id (a catalog id; '' = a text message).
     //  11 — Voxel City: city_players (a user's money, cars and their damage).
-    private const int SchemaVersion = 11;
+    //  12 — chat rules: channels.slow_mode_seconds / profanity_filter (NULL = the
+    //       channel's default: on in the home room, off elsewhere).
+    private const int SchemaVersion = 12;
 
     private void MigrateUsers()
     {
@@ -389,6 +391,13 @@ public sealed class SqliteChatStorage : IChatStorage
                 );
                 """);
         }
+        if (version < 12)
+        {
+            if (!HasColumn("channels", "slow_mode_seconds"))
+                Execute("ALTER TABLE channels ADD COLUMN slow_mode_seconds INTEGER;");
+            if (!HasColumn("channels", "profanity_filter"))
+                Execute("ALTER TABLE channels ADD COLUMN profanity_filter INTEGER;");
+        }
         Execute($"PRAGMA user_version = {SchemaVersion};");
         tx.Commit();
 
@@ -476,7 +485,7 @@ public sealed class SqliteChatStorage : IChatStorage
         var channels = new List<StoredChannel>();
         using (var cmd = _db.CreateCommand())
         {
-            cmd.CommandText = "SELECT room_id, default_permissions, name, is_private, created_ms, is_voice FROM channels;";
+            cmd.CommandText = "SELECT room_id, default_permissions, name, is_private, created_ms, is_voice, slow_mode_seconds, profanity_filter FROM channels;";
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
@@ -486,6 +495,8 @@ public sealed class SqliteChatStorage : IChatStorage
                     IsPrivate = reader.GetInt64(3) != 0,
                     CreatedMs = reader.GetInt64(4),
                     IsVoice = reader.GetInt64(5) != 0,
+                    SlowModeSeconds = reader.IsDBNull(6) ? null : (int)reader.GetInt64(6),
+                    ProfanityFilter = reader.IsDBNull(7) ? null : reader.GetInt64(7) != 0,
                 });
             }
         }
@@ -755,10 +766,11 @@ public sealed class SqliteChatStorage : IChatStorage
 
         _upsertChannel = _db.CreateCommand();
         _upsertChannel.CommandText = """
-            INSERT OR REPLACE INTO channels(room_id, default_permissions, name, is_private, created_ms, is_voice)
-            VALUES($room, $perms, $name, $private, $created, $voice);
+            INSERT OR REPLACE INTO channels(room_id, default_permissions, name, is_private, created_ms, is_voice,
+                slow_mode_seconds, profanity_filter)
+            VALUES($room, $perms, $name, $private, $created, $voice, $slow, $filter);
             """;
-        AddParameters(_upsertChannel, "$room", "$perms", "$name", "$private", "$created", "$voice");
+        AddParameters(_upsertChannel, "$room", "$perms", "$name", "$private", "$created", "$voice", "$slow", "$filter");
 
         // A deleted channel takes its members and its history with it.
         _deleteChannel = _db.CreateCommand();
@@ -1005,6 +1017,8 @@ public sealed class SqliteChatStorage : IChatStorage
                         _upsertChannel.Parameters[3].Value = c.IsPrivate ? 1L : 0L;
                         _upsertChannel.Parameters[4].Value = c.CreatedMs;
                         _upsertChannel.Parameters[5].Value = c.IsVoice ? 1L : 0L;
+                        _upsertChannel.Parameters[6].Value = c.SlowModeSeconds is { } slow ? (long)slow : DBNull.Value;
+                        _upsertChannel.Parameters[7].Value = c.ProfanityFilter is { } filter ? (filter ? 1L : 0L) : DBNull.Value;
                         _upsertChannel.ExecuteNonQuery();
                         break;
                     case SaveChannelMemberOp(var cm):
