@@ -359,4 +359,37 @@ public class MechArenaTests
         }
         Assert.True(human.Deaths > 0); // a mech standing still is found
     }
+
+    [Fact]
+    public void A_Bot_Hits_A_Person_Softer_Than_A_Bot()
+    {
+        var arena = NewArena();
+        var human = arena.Add(1, "Ann", Guard)!;
+        var bot = arena.Add(0, "bot", Guard)!;
+        var other = arena.Add(0, "bot2", Guard)!;
+        human.Protected = bot.Protected = other.Protected = 0;
+        arena.Damage(human, bot.Id, 100, human.X, human.Z);
+        arena.Damage(other, bot.Id, 100, other.X, other.Z);
+        Assert.Equal(human.Spec.Hp - (int)(100 * MechArena.BotDamageToHumans), human.Hp);
+        Assert.Equal(other.Spec.Hp - 100, other.Hp);
+        arena.Damage(bot, human.Id, 100, bot.X, bot.Z); // a person hits at full strength
+        Assert.Equal(bot.Spec.Hp - 100, bot.Hp);
+    }
+
+    [Fact]
+    public void A_Person_Is_Never_Hunted_By_The_Whole_Pack()
+    {
+        var arena = NewArena();
+        var human = arena.Add(1, "Ann", Guard)!; // stands still, never fires back
+        for (var i = 0; i < 7; i++)
+            arena.Add(0, $"bot{i}", (byte)(i % 3));
+        var most = 0;
+        for (var t = 0f; t < 60; t += Dt)
+        {
+            arena.Tick(Dt);
+            var hunters = arena.Mechs.Count(m => m.IsBot && !m.Dead && m.BotTarget == human.Id);
+            most = Math.Max(most, hunters);
+        }
+        Assert.InRange(most, 1, MechArena.MaxBotsOnHuman);
+    }
 }

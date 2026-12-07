@@ -138,6 +138,11 @@ export class PixelView {
     uniforms.outSize.value.set(width, height);
   }
 
+  /** Device pixels per low-resolution pixel (whole). */
+  get pixelScale(): number {
+    return this.scale;
+  }
+
   /** How much of the world the view spans, in world units (for sizing the shadow box). */
   get viewSpan(): number {
     return Math.max(this.lowWidth, this.lowHeight) * unitsPerPixel;

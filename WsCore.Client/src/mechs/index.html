@@ -10,40 +10,45 @@
       <div id="viewport" aria-label="Арена"></div>
       <div id="tags" aria-hidden="true"></div>
       <header class="top">
-        <ol id="leaders" class="leaders" aria-label="Лидеры"></ol>
-        <div class="clock">
+        <ol id="leaders" class="leaders plate" aria-label="Лидеры"></ol>
+        <div class="clock plate">
           <output id="timer" aria-label="До конца матча">5:00</output>
           <span id="phase">матч</span>
         </div>
       </header>
-      <canvas id="minimap" class="minimap" width="96" height="96" aria-hidden="true"></canvas>
+      <div class="minimap plate" aria-hidden="true">
+        <canvas id="minimap" width="64" height="64"></canvas>
+      </div>
       <ol id="feed" class="feed" aria-live="polite"></ol>
-      <p id="status" class="status" role="status">Подключаемся к арене…</p>
-      <section id="me" class="me" aria-label="Ваш мех" hidden>
-        <div class="me-name"><b id="me-name">—</b><span id="me-role"></span></div>
-        <div class="bar"><i id="me-hp"></i></div>
-        <output id="me-hp-text">0</output>
+      <p id="status" class="status plate" role="status">Подключаемся к арене…</p>
+      <section id="me" class="me plate" aria-label="Ваш мех" hidden>
+        <canvas id="me-portrait" class="portrait well" width="92" height="72"></canvas>
+        <div class="me-info">
+          <b id="me-name">—</b>
+          <span id="me-role"></span>
+          <div class="me-hp">
+            <div class="bar well"><i id="me-hp"></i></div>
+            <output id="me-hp-text">0</output>
+          </div>
+        </div>
       </section>
-      <button id="ability" class="ability" type="button" hidden>
-        <svg viewBox="0 0 44 44" aria-hidden="true">
-          <circle class="ability-track" cx="22" cy="22" r="19" />
-          <circle id="ability-ring" class="ability-ring" cx="22" cy="22" r="19" />
-        </svg>
+      <button id="ability" class="ability plate" type="button" hidden>
         <span id="ability-icon" class="ability-icon"></span>
+        <i id="ability-cooldown" class="ability-cooldown"></i>
         <span id="ability-time" class="ability-time"></span>
-        <kbd>Пробел</kbd>
+        <kbd class="key">Пробел</kbd>
       </button>
-      <section id="picker" class="picker" aria-label="Выбор меха" hidden>
+      <section id="picker" class="picker plate" aria-label="Выбор меха" hidden>
         <h2 id="picker-title">Выберите меха</h2>
         <p id="picker-note"></p>
         <label id="callsign-row" class="callsign" hidden>
           Позывной
-          <input id="callsign" maxlength="16" autocomplete="nickname" spellcheck="false" />
+          <input id="callsign" class="well" maxlength="16" autocomplete="nickname" spellcheck="false" />
         </label>
         <div id="picker-cards" class="cards"></div>
-        <button id="training" class="training" type="button" hidden>Тренировка без сервера</button>
+        <button id="training" class="training plate button" type="button" hidden>Тренировка без сервера</button>
       </section>
-      <section id="results" class="results" aria-label="Итоги матча" hidden>
+      <section id="results" class="results plate" aria-label="Итоги матча" hidden>
         <h2>Матч окончен</h2>
         <table>
           <thead>
@@ -59,7 +64,7 @@
         </table>
         <p id="results-next"></p>
       </section>
-      <section id="scores" class="results scores" aria-label="Счёт" hidden>
+      <section id="scores" class="results scores plate" aria-label="Счёт" hidden>
         <table>
           <thead>
             <tr>
@@ -88,7 +93,7 @@
         <span id="fire-icon" class="fire-icon"></span>
         <i class="fire-knob"></i>
       </div>
-      <button id="scores-button" class="scores-button" type="button" aria-label="Счёт">
+      <button id="scores-button" class="scores-button plate button" type="button" aria-label="Счёт">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path
             d="M4 6h16M4 12h16M4 18h10"

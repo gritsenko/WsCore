@@ -5,7 +5,9 @@ import { LiveSocket, playerKey } from '../live/LiveSocket';
 import type { MeshData } from '../voxel/Mesher';
 import { PixelView, unitsPerPixel } from '../voxel/PixelView';
 import { voxelGeometry, voxelMaterial } from '../voxel/VoxelMaterial';
+import { DamageNumbers } from './hud/DamageNumbers';
 import { Hud, ranked, type MinimapDot } from './hud/Hud';
+import { hudUnit } from './hud/PixelArt';
 import { Input } from './Input';
 import { turnTowards } from './Motion';
 import { PredictedMech } from './net/Prediction';
@@ -36,6 +38,7 @@ import { Particles } from './render/Particles';
 import { arena, mechSpec, rules, type MechSpec } from './Rules';
 import { buildArena, type ArenaMeshes } from './world/ArenaWorld';
 import { paintOf } from './world/Materials';
+import '@fontsource/tiny5/400.css';
 import './mechs.css';
 
 /** The server's step: inputs are sent one per step, numbered. */
@@ -202,6 +205,19 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
   let autoTargetId = 0;
 
   const hud = new Hud();
+  const numbers = new DamageNumbers(tags);
+  /** The HUD unit in CSS pixels (`--u`): the HUD's pixels sit on the arena's. */
+  let unit = 2;
+  let unitKey = '';
+  const updateUnit = () => {
+    const dpr = window.devicePixelRatio || 1;
+    const key = `${view.pixelScale}:${dpr}`;
+    if (key === unitKey) return;
+    unitKey = key;
+    unit = hudUnit(view.pixelScale, dpr) / dpr;
+    document.documentElement.style.setProperty('--u', `${unit}px`);
+  };
+  updateUnit();
   const input = new Input(canvas, document.querySelector('#ability')!);
   const query = new URLSearchParams(location.search);
   // `?solo`: the training walk with dummies, no server (also «Тренировка» when it is unreachable).
@@ -264,7 +280,7 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
   // ---- mech views ---------------------------------------------------------------------------
 
   function makeView(id: number, kind: number, color: number): MechView {
-    const rig = new MechRig(kind, color, material);
+    const rig = new MechRig(kind, color);
     scene.add(rig.group);
     const radius = mechSpec(kind).radius;
     const ring = new THREE.Mesh(
@@ -408,6 +424,7 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
         hud.showResults(null, ownId);
         tracks.clear();
         shotViews.clear();
+        numbers.clear();
         break;
       case Down.Effects:
         // Shown when the mechs they belong to are: as far in the past as the playback.
@@ -430,23 +447,35 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
         particles.burst(impact.x, y + 3, impact.z, 0x6fe8ff, 10);
       else if (impact.kind === WeaponKind.Rockets) {
         particles.explosion(impact.x, y + 1.2, impact.z, 0.75);
-        nearShake(now, impact.x, impact.z, 3);
       } else if (impact.kind === impactShield)
         particles.burst(impact.x, y + 2.5, impact.z, 0x9ff3ff, 6);
       else if (impact.kind === impactMech) {
         particles.explosion(impact.x, y + 1.5, impact.z, 1.6);
         particles.debris(impact.x, y + 1, impact.z, [0x2e3238, 0x4a4f57, 0x8f5232, 0xf0b43c], 22);
-        nearShake(now, impact.x, impact.z, 6);
+        // The camera shakes only for this: a mech blowing up close by (motion sickness otherwise).
+        nearShake(now, impact.x, impact.z, 4);
       }
     }
     for (const hit of message.hits) {
+      const v = views.get(hit.victim);
+      if (!v) continue;
+      // Every hit mech flashes and is knocked away from where the hit came from.
+      const from = hitSource(hit, message.impacts, v);
+      v.rig.hit(v.pose.x - from.x, v.pose.z - from.z, Math.min(0.3, 0.05 + hit.damage / 200));
       const mine = hit.attacker === ownId;
       const taken = hit.victim === ownId;
       if (!mine && !taken) continue;
-      const v = views.get(hit.victim);
-      if (!v) continue;
-      floatNumber(v, hit.damage, mine ? 'mine' : 'taken');
-      if (taken) shake(now, 2);
+      numbers.add(
+        hit.victim,
+        mine ? 'mine' : 'taken',
+        hit.damage,
+        v.pose.x,
+        // Above the name tag, never over it.
+        v.y + v.rig.design.tagHeight + 0.9,
+        v.pose.z,
+        now
+      );
+      if (taken) hud.hurt();
     }
     for (const kill of message.kills)
       hud.feed(roster.get(kill.killer), roster.get(kill.victim), ownId);
@@ -478,15 +507,29 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
     if (d < 14) shake(now, pixels * (1 - d / 14));
   }
 
-  function floatNumber(v: MechView, amount: number, kind: string): void {
-    point.set(v.pose.x, v.y + v.rig.design.tagHeight - 0.6, v.pose.z);
-    view.toScreen(point, screen);
-    const number = document.createElement('div');
-    number.className = `damage-number ${kind}`;
-    number.textContent = String(amount);
-    number.style.transform = `translate(${Math.round(screen.x + (Math.random() - 0.5) * 20)}px, ${Math.round(screen.y)}px)`;
-    tags.appendChild(number);
-    setTimeout(() => number.remove(), 750);
+  /**
+   * Where a hit came from: a shot's hit point is on the mech's edge; a blast's is the mech's
+   * centre, so the nearest explosion of the same moment is used, else the attacker.
+   */
+  function hitSource(
+    hit: { attacker: number; x: number; z: number },
+    impacts: readonly { kind: number; x: number; z: number }[],
+    v: MechView
+  ): { x: number; z: number } {
+    if (Math.hypot(hit.x - v.pose.x, hit.z - v.pose.z) > 0.6) return hit;
+    let best: { x: number; z: number } | null = null;
+    let bestD = 6;
+    for (const impact of impacts) {
+      if (impact.kind !== WeaponKind.Rockets) continue;
+      const d = Math.hypot(impact.x - v.pose.x, impact.z - v.pose.z);
+      if (d < bestD) {
+        bestD = d;
+        best = impact;
+      }
+    }
+    if (best) return best;
+    const attacker = views.get(hit.attacker);
+    return attacker ? attacker.pose : v.pose;
   }
 
   // ---- picking a mech -----------------------------------------------------------------------
@@ -631,10 +674,17 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
     const kind = ['mg', 'plasma', 'rockets'].indexOf(spec.weapon.kind);
     const a = angle + ((Math.random() * 2 - 1) * spec.weapon.spread * Math.PI) / 180;
     let reach = spec.weapon.range;
+    let victim: MechView | null = null;
     for (let d = 0.5; d < spec.weapon.range; d += 0.25) {
       const x = from.x + Math.sin(a) * d;
       const z = from.z - Math.cos(a) * d;
+      // The dummies can be hit (to see the hit feedback without a server).
+      for (const dummy of soloDummies) {
+        const v = views.get(dummy.id);
+        if (v && Math.hypot(x - v.pose.x, z - v.pose.z) < mechSpec(v.kind).radius) victim = v;
+      }
       const hit =
+        victim !== null ||
         Math.abs(x) > arena.limit ||
         Math.abs(z) > arena.limit ||
         arena.obstacles.some(
@@ -661,7 +711,15 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
     const z = from.z - Math.cos(a) * reach;
     effects.push({
       due: now + life,
-      message: { type: Down.Effects, hits: [], impacts: [{ kind, x, z }], kills: [], pickups: [] },
+      message: {
+        type: Down.Effects,
+        hits: victim
+          ? [{ attacker: ownId, victim: victim.id, damage: spec.weapon.damage, x, z }]
+          : [],
+        impacts: [{ kind, x, z }],
+        kills: [],
+        pickups: [],
+      },
     });
   }
 
@@ -878,6 +936,8 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
     sun.target.updateMatrixWorld();
 
     view.render(scene, shaken);
+    updateUnit();
+    numbers.update(now, unit, (x, y, z) => view.toScreen(point.set(x, y, z), screen));
 
     // Tags over the mechs.
     for (const [id, v] of views) {
@@ -887,7 +947,7 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
       if (dead) continue;
       point.set(v.pose.x, v.y + v.rig.design.tagHeight, v.pose.z);
       view.toScreen(point, screen);
-      v.tag.style.transform = `translate(${Math.round(screen.x)}px, ${Math.round(screen.y)}px)`;
+      v.tag.style.transform = `translate(${Math.round(screen.x / unit) * unit}px, ${Math.round(screen.y / unit) * unit}px)`;
       const name = entry?.name ?? '';
       if (v.label.textContent !== name) v.label.textContent = name;
       const hp = v.state?.hp ?? mechSpec(v.kind).hp;
@@ -1069,10 +1129,9 @@ function renderPreviews(renderer: THREE.WebGLRenderer, canvases: HTMLCanvasEleme
   const camera = new THREE.OrthographicCamera(-3.4, 3.4, 2.55, -2.55, 0.1, 100);
   camera.position.set(6, 5, 6);
   camera.lookAt(0, 1.7, 0);
-  const material = voxelMaterial();
   const pixels = new Uint8Array(width * height * 4);
   for (const [kind, canvas] of canvases.entries()) {
-    const rig = new MechRig(kind, kind === 0 ? 0 : kind === 1 ? 1 : 5, material);
+    const rig = new MechRig(kind, kind === 0 ? 0 : kind === 1 ? 1 : 5);
     rig.pose({ x: 0, y: 0, z: 0, vx: 0, vz: 0, legs: -0.5, torso: -0.5, dead: false }, 0.016);
     scene.add(rig.group);
     renderer.setRenderTarget(target);

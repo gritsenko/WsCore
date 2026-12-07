@@ -13,13 +13,21 @@ export function voxelGeometry(mesh: MeshData): THREE.BufferGeometry {
   return geometry;
 }
 
+/** A colour laid over a whole model (rgb, amount in `w`): a hit's flash. Linear colour. */
+export type FlashUniform = { value: THREE.Vector4 };
+
 /**
  * Lit, shadowed voxels. Colours come from the vertices (AO is baked in); each voxel's
  * brightness is nudged by a hash of its cell, so surfaces read as many little cubes.
  */
-export function voxelMaterial(occluder = false, checkered = false): THREE.MeshLambertMaterial {
+export function voxelMaterial(
+  occluder = false,
+  checkered = false,
+  flash?: FlashUniform
+): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
-  material.customProgramCacheKey = () => (checkered ? 'voxel-checkered' : 'voxel');
+  material.customProgramCacheKey = () =>
+    (checkered ? 'voxel-checkered' : 'voxel') + (flash ? '-flash' : '');
   // The visible surface leaves its kind in the stencil (whatever passes the depth test
   // last is what is seen): 1 = something that can hide a car, 0 = trees, lamps, ground…
   material.stencilWrite = true;
@@ -27,6 +35,15 @@ export function voxelMaterial(occluder = false, checkered = false): THREE.MeshLa
   material.stencilFunc = THREE.AlwaysStencilFunc;
   material.stencilZPass = THREE.ReplaceStencilOp;
   material.onBeforeCompile = shader => {
+    if (flash) {
+      shader.uniforms.flash = flash;
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec4 flash;')
+        .replace(
+          '#include <dithering_fragment>',
+          '#include <dithering_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, flash.rgb, flash.a);'
+        );
+    }
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',

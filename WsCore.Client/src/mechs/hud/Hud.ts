@@ -1,26 +1,23 @@
 import { arena, rules, type MechSpec } from '../Rules';
 import { Phase, type RosterEntry } from '../net/Wire';
 import { paintOf } from '../world/Materials';
+import { iconUrls, installFrames } from './PixelArt';
 
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>
   document.querySelector<T>(selector)!;
 const css = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
 
-const icons: Record<string, string> = {
-  dash: '<svg viewBox="0 0 24 24"><path d="M4 6l6 6-6 6M11 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  shield:
-    '<svg viewBox="0 0 24 24"><path d="M3 17a9 9 0 0118 0M6.5 17a5.5 5.5 0 0111 0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M2 19h20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
-  repair:
-    '<svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>',
-};
+/** A pixel icon as an `<img>` (sized by CSS in HUD units, drawn without smoothing). */
+function iconImage(urls: Record<string, string>, name: string): HTMLImageElement {
+  const img = document.createElement('img');
+  img.className = 'icon';
+  img.alt = '';
+  img.src = urls[name] ?? '';
+  return img;
+}
 
-const weaponIcons: Record<string, string> = {
-  mg: '<svg viewBox="0 0 32 32"><path d="M5 12h17M5 20h17M22 9v14h5V9z" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  plasma:
-    '<svg viewBox="0 0 32 32"><path d="M18 3L8 18h7l-2 11 11-16h-7z" fill="currentColor"/></svg>',
-  rockets:
-    '<svg viewBox="0 0 32 32"><path d="M6 26l4-4M10 22l-3-1 4-6h5M10 22l1 3 6-4v-5M16 16c3-6 7-9 11-11-2 4-5 8-11 11z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/></svg>',
-};
+/** The minimap's size in its own pixels (drawn at the HUD unit, so its pixels match the HUD's). */
+const mapSize = 64;
 
 /** "4:05" */
 export function clockText(seconds: number): string {
@@ -51,7 +48,11 @@ export class Hud {
   private readonly status = $('#status');
   private readonly me = $('#me');
   private readonly ability = $<HTMLButtonElement>('#ability');
-  private readonly abilityRing = document.querySelector<SVGCircleElement>('#ability-ring')!;
+  private readonly abilityCooldown = $('#ability-cooldown');
+  private readonly portrait = $<HTMLCanvasElement>('#me-portrait');
+  private readonly icons = iconUrls();
+  private portraitKind = -1;
+  private hurtTimer = 0;
   private readonly abilityTime = $('#ability-time');
   private readonly picker = $('#picker');
   private readonly cards = $('#picker-cards');
@@ -74,9 +75,10 @@ export class Hud {
   private readonly training = $<HTMLButtonElement>('#training');
 
   constructor() {
+    installFrames(document.documentElement);
     this.map = this.minimap.getContext('2d')!;
     this.mapBase = document.createElement('canvas');
-    this.mapBase.width = this.mapBase.height = 96;
+    this.mapBase.width = this.mapBase.height = mapSize;
     this.drawMapBase();
     for (const spec of rules.mechs) this.cards.appendChild(this.card(spec));
     this.training.onclick = () => this.onTraining?.();
@@ -175,14 +177,18 @@ export class Hud {
     if (key === this.leadersKey) return;
     this.leadersKey = key;
     this.leaders.replaceChildren(
-      ...top.map(entry => {
+      ...top.map((entry, i) => {
         const li = document.createElement('li');
         if (entry.id === ownId) li.className = 'own';
         const name = document.createElement('span');
+        const place = document.createElement('i');
+        place.className = 'place';
+        if (i === 0) place.append(iconImage(this.icons, 'crown'));
+        else place.textContent = String(i + 1);
         const dot = document.createElement('i');
         dot.className = 'dot';
         dot.style.background = css(paintOf(entry.color));
-        name.append(dot, entry.name);
+        name.append(place, dot, entry.name);
         const kills = document.createElement('b');
         kills.textContent = String(entry.kills);
         li.append(name, kills);
@@ -201,10 +207,7 @@ export class Hud {
       if (entry) b.style.color = css(paintOf(entry.color));
       return b;
     };
-    const weapon = document.createElement('span');
-    weapon.className = 'weapon';
-    weapon.textContent = '✕';
-    li.append(name(killer), weapon, name(victim));
+    li.append(name(killer), iconImage(this.icons, 'skull'), name(victim));
     this.feedList.prepend(li);
     while (this.feedList.children.length > 5) this.feedList.lastElementChild?.remove();
     setTimeout(() => li.remove(), 6000);
@@ -218,9 +221,19 @@ export class Hud {
     $('#me-role').textContent = `${spec.name} · ${spec.role}`;
     $('#me-hp').style.width = `${Math.max(0, Math.min(100, (hp / spec.hp) * 100))}%`;
     $('#me-hp-text').textContent = String(Math.max(0, hp));
+    this.me.toggleAttribute('data-low', hp <= spec.hp * 0.3);
+    if (this.portraitKind !== spec.id && this.previews[spec.id]) {
+      this.portraitKind = spec.id;
+      const g = this.portrait.getContext('2d');
+      g?.clearRect(0, 0, this.portrait.width, this.portrait.height);
+      // The middle of the card's picture, one to one (the mech stands there).
+      const w = this.portrait.width;
+      const h = this.portrait.height;
+      g?.drawImage(this.previews[spec.id], (160 - w) / 2, (120 - h) / 2, w, h, 0, 0, w, h);
+    }
     if (this.abilityKind !== spec.ability.kind) {
       this.abilityKind = spec.ability.kind;
-      $('#ability-icon').innerHTML = icons[spec.ability.kind] ?? '';
+      $('#ability-icon').replaceChildren(iconImage(this.icons, spec.ability.kind));
       this.ability.title = `${spec.ability.name} (пробел)`;
       this.ability.setAttribute('aria-label', spec.ability.name);
     }
@@ -228,7 +241,10 @@ export class Hud {
 
   setAbility(spec: MechSpec, cooldown: number, active: boolean): void {
     const share = spec.ability.cooldown > 0 ? cooldown / spec.ability.cooldown : 0;
-    this.abilityRing.style.strokeDashoffset = String(119.4 * Math.max(0, Math.min(1, share)));
+    // The shutter over the icon drops in whole eighths (pixel steps, not a smooth slide).
+    const steps = Math.ceil(Math.max(0, Math.min(1, share)) * 8);
+    const height = `${(steps / 8) * 100}%`;
+    if (this.abilityCooldown.style.height !== height) this.abilityCooldown.style.height = height;
     const ready = cooldown <= 0.05;
     this.ability.toggleAttribute('data-ready', ready);
     this.ability.toggleAttribute('data-active', active);
@@ -240,7 +256,14 @@ export class Hud {
   setWeapon(kind: string): void {
     if (kind === this.weaponKind) return;
     this.weaponKind = kind;
-    $('#fire-icon').innerHTML = weaponIcons[kind] ?? '';
+    $('#fire-icon').replaceChildren(iconImage(this.icons, kind));
+  }
+
+  /** The own panel flashes red for a moment: a hit taken (instead of shaking the camera). */
+  hurt(): void {
+    this.me.setAttribute('data-hurt', '');
+    clearTimeout(this.hurtTimer);
+    this.hurtTimer = window.setTimeout(() => this.me.removeAttribute('data-hurt'), 160);
   }
 
   /** Fills a results-style table body. */
@@ -273,22 +296,22 @@ export class Hud {
 
   private drawMapBase(): void {
     const g = this.mapBase.getContext('2d')!;
-    const scale = 96 / (arena.half * 2);
+    const scale = mapSize / (arena.half * 2);
     g.fillStyle = '#b98652';
-    g.fillRect(0, 0, 96, 96);
+    g.fillRect(0, 0, mapSize, mapSize);
     g.fillStyle = '#7a4630';
-    const edge = (arena.half - arena.limit) * scale;
-    g.fillRect(0, 0, 96, edge);
-    g.fillRect(0, 96 - edge, 96, edge);
-    g.fillRect(0, 0, edge, 96);
-    g.fillRect(96 - edge, 0, edge, 96);
+    const edge = Math.round((arena.half - arena.limit) * scale);
+    g.fillRect(0, 0, mapSize, edge);
+    g.fillRect(0, mapSize - edge, mapSize, edge);
+    g.fillRect(0, 0, edge, mapSize);
+    g.fillRect(mapSize - edge, 0, edge, mapSize);
     for (const o of arena.obstacles) {
       g.fillStyle = o.kind === 'mesa' || o.kind === 'rocks' ? '#7a4630' : '#e2cfb2';
       g.fillRect(
-        (o.x - o.width / 2 + arena.half) * scale,
-        (o.z - o.depth / 2 + arena.half) * scale,
-        Math.max(1, o.width * scale),
-        Math.max(1, o.depth * scale)
+        Math.round((o.x - o.width / 2 + arena.half) * scale),
+        Math.round((o.z - o.depth / 2 + arena.half) * scale),
+        Math.max(1, Math.round(o.width * scale)),
+        Math.max(1, Math.round(o.depth * scale))
       );
     }
   }
@@ -299,32 +322,52 @@ export class Hud {
    */
   drawMinimap(dots: readonly MinimapDot[], kits: number): void {
     const g = this.map;
-    const scale = 96 / (arena.half * 2);
-    g.clearRect(0, 0, 96, 96);
+    const half = mapSize / 2;
+    const scale = mapSize / (arena.half * 2);
+    g.imageSmoothingEnabled = false;
+    g.clearRect(0, 0, mapSize, mapSize);
     g.save();
+    // An octagon, like the plate around it.
+    const cut = 12;
     g.beginPath();
-    g.arc(48, 48, 47, 0, Math.PI * 2);
+    g.moveTo(cut, 0);
+    g.lineTo(mapSize - cut, 0);
+    g.lineTo(mapSize, cut);
+    g.lineTo(mapSize, mapSize - cut);
+    g.lineTo(mapSize - cut, mapSize);
+    g.lineTo(cut, mapSize);
+    g.lineTo(0, mapSize - cut);
+    g.lineTo(0, cut);
+    g.closePath();
+    g.fillStyle = '#7a4630';
+    g.fill();
     g.clip();
-    g.translate(48, 48);
+    g.translate(half, half);
     g.rotate(Math.PI / 4);
     g.scale(0.92, 0.92);
-    g.translate(-48, -48);
+    g.translate(-half, -half);
     g.drawImage(this.mapBase, 0, 0);
+    g.restore();
+    // Dots are drawn upright on whole pixels, where the rotated map puts them.
+    const place = (x: number, z: number): [number, number] => {
+      const px = ((x + arena.half) * scale - half) * 0.92;
+      const pz = ((z + arena.half) * scale - half) * 0.92;
+      const c = Math.SQRT1_2;
+      return [Math.round(half + px * c - pz * c), Math.round(half + px * c + pz * c)];
+    };
     g.fillStyle = '#5fe07a';
     arena.kits.forEach((kit, i) => {
-      if (kits & (1 << i))
-        g.fillRect((kit.x + arena.half) * scale - 1.5, (kit.z + arena.half) * scale - 1.5, 3, 3);
+      if (!(kits & (1 << i))) return;
+      const [x, y] = place(kit.x, kit.z);
+      g.fillRect(x - 1, y, 3, 1);
+      g.fillRect(x, y - 1, 1, 3);
     });
     for (const dot of dots) {
-      const x = (dot.x + arena.half) * scale;
-      const z = (dot.z + arena.half) * scale;
-      if (dot.own) {
-        g.fillStyle = '#ffffff';
-        g.fillRect(x - 3, z - 3, 6, 6);
-      }
-      g.fillStyle = dot.color;
-      g.fillRect(x - 2, z - 2, 4, 4);
+      const [x, y] = place(dot.x, dot.z);
+      g.fillStyle = '#16120d';
+      g.fillRect(x - 2, y - 2, dot.own ? 5 : 4, dot.own ? 5 : 4);
+      g.fillStyle = dot.own ? '#ffffff' : dot.color;
+      g.fillRect(x - 1, y - 1, dot.own ? 3 : 2, dot.own ? 3 : 2);
     }
-    g.restore();
   }
 }

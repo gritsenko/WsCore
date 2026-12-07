@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { meshModel } from '../../voxel/Mesher';
-import { voxelGeometry } from '../../voxel/VoxelMaterial';
+import { voxelGeometry, voxelMaterial, type FlashUniform } from '../../voxel/VoxelMaterial';
 import { voxelSize } from '../../voxel/VoxelModel';
 import { mechSpec } from '../Rules';
 import { arenaPalette, paintOf } from '../world/Materials';
@@ -45,6 +45,21 @@ export function footOffset(
   const t = (p - 0.5) / 0.5;
   const eased = t * t * (3 - 2 * t);
   return { along: -stride / 2 + stride * eased, up: lift * Math.sin(Math.PI * t) };
+}
+
+/** How long a hit shows white, then red (seconds); the farthest a knock pushes (units). */
+const flashWhite = 0.05;
+const flashRed = 0.24;
+const maxKnock = 0.35;
+
+/**
+ * How far a knocked mech is pushed `age` seconds after a hit: `base` (left of an earlier knock)
+ * easing back, plus `amount` rising to its peak in 50 ms and settling back in about 0.3 s.
+ */
+export function knockCurve(base: number, amount: number, age: number): number {
+  if (!Number.isFinite(age)) return 0;
+  const rise = 0.05;
+  return base * Math.exp(-age / 0.08) + amount * (age / rise) * Math.exp(1 - age / rise);
 }
 
 const geometryCache = new Map<string, THREE.BufferGeometry>();
@@ -103,12 +118,26 @@ export class MechRig {
   private recoil = 0;
   private gunTurn = 0;
   private readonly target = new THREE.Vector3();
+  /** The hit flash laid over the whole mech (its own material: the flash is per mech). */
+  private readonly flash: FlashUniform = { value: new THREE.Vector4(1, 1, 1, 0) };
+  private readonly material: THREE.MeshLambertMaterial;
+  private flashTime = Infinity;
+  /** The knock of the last hits: how far the body is pushed (world units) and which way. */
+  private knock = 0;
+  /** A knock is a curve over time since the hit (stable at any frame length): what was left
+   * of the previous one easing back, plus this one's rise and return. */
+  private knockBase = 0;
+  private knockAmount = 0;
+  private knockAge = Infinity;
+  private readonly knockDirection = new THREE.Vector2(1, 0);
+  private readonly tiltAxis = new THREE.Vector3();
 
   constructor(
     readonly kind: number,
-    readonly color: number,
-    material: THREE.Material
+    readonly color: number
   ) {
+    const material = voxelMaterial(false, false, this.flash);
+    this.material = material;
     const design = mechDesign(kind);
     this.design = design;
     const paint = paintOf(color);
@@ -170,6 +199,23 @@ export class MechRig {
     this.group.add(this.wreck);
   }
 
+  /**
+   * Hit: the mech flashes (a frame of white, then red fading) and is knocked away from where
+   * the hit came from — `dx, dz` from the source towards the mech (any length; 0 = no push) —
+   * by up to `strength` world units, springing back.
+   */
+  hit(dx: number, dz: number, strength: number): void {
+    this.flashTime = 0;
+    const length = Math.hypot(dx, dz);
+    if (length < 1e-4 || strength <= 0) return;
+    // A new push starts from what is left of the old one along the new direction.
+    const along = (this.knock * (this.knockDirection.x * dx + this.knockDirection.y * dz)) / length;
+    this.knockDirection.set(dx / length, dz / length);
+    this.knockBase = Math.max(0, along);
+    this.knockAmount = Math.min(strength, maxKnock - this.knockBase * 0.5);
+    this.knockAge = 0;
+  }
+
   /** A shot left a gun: it kicks back. */
   fired(): void {
     this.recoil = 1;
@@ -193,6 +239,7 @@ export class MechRig {
     this.group.position.set(p.x, p.y, p.z);
     this.alive.visible = !p.dead;
     this.wreck.visible = p.dead;
+    this.updateHit(dt);
     if (p.dead) return;
 
     // How far along the walk: by the speed along where the legs face (they turn to the walk).
@@ -258,7 +305,31 @@ export class MechRig {
     }
   }
 
+  /** The flash fades in steps; the knock follows its curve. */
+  private updateHit(dt: number): void {
+    // The time is advanced after it is shown: the first frame after a hit is always white,
+    // however long the frame took.
+    const f = this.flash.value;
+    if (this.flashTime < flashWhite) f.set(1, 1, 1, 0.85);
+    else if (this.flashTime < flashWhite + flashRed) {
+      // Pixel art fades in steps, not smoothly.
+      const left = 1 - (this.flashTime - flashWhite) / flashRed;
+      f.set(1, 0.08, 0.04, (Math.ceil(left * 3) / 3) * 0.6);
+    } else f.w = 0;
+    this.flashTime += dt;
+
+    this.knock = Math.min(maxKnock, knockCurve(this.knockBase, this.knockAmount, this.knockAge));
+    this.knockAge += dt;
+    const kx = this.knockDirection.x * this.knock;
+    const kz = this.knockDirection.y * this.knock;
+    this.alive.position.set(kx, 0, kz);
+    // The top leans further than the feet: tilted about the ground line across the push.
+    this.tiltAxis.set(this.knockDirection.y, 0, -this.knockDirection.x);
+    this.alive.quaternion.setFromAxisAngle(this.tiltAxis, this.knock * 0.25);
+  }
+
   dispose(): void {
     this.group.removeFromParent();
+    this.material.dispose();
   }
 }

@@ -42,6 +42,8 @@ public sealed class Mech : MechBody
     public float LastHitAt = -100;
     public byte LastAttacker;
     internal MechBrain? Brain;
+    /// <summary>Whom a bot is going for (0 = nobody, or not a bot).</summary>
+    public byte BotTarget => Brain?.Target ?? 0;
 
     public bool Shielded => !Dead && Spec.Ability.Kind == "shield" && AbilityTime > 0;
     public bool Repairing => !Dead && Spec.Ability.Kind == "repair" && AbilityTime > 0;
@@ -451,11 +453,18 @@ public sealed class MechArena
         }
     }
 
+    /// <summary>The share of its damage a bot deals to a person (the bots are there to be beaten).</summary>
+    public const float BotDamageToHumans = 0.65f;
+    /// <summary>Bots going for the same person at once, at most (unless it shot them first).</summary>
+    public const int MaxBotsOnHuman = 2;
+
     public void Damage(Mech victim, byte attackerId, int amount, float x, float z)
     {
         if (victim.Dead || victim.Protected > 0 || amount <= 0 || victim.Id == attackerId)
             return;
         var attacker = Find(attackerId);
+        if (attacker is { IsBot: true } && !victim.IsBot)
+            amount = Math.Max(1, (int)MathF.Round(amount * BotDamageToHumans));
         var dealt = Math.Min(amount, victim.Hp);
         victim.Hp -= dealt;
         victim.LastHitAt = Time;

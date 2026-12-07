@@ -141,6 +141,12 @@ public sealed class MechNav
 /// A bot's mind: picks a target (the nearest it sees, sticking to the one it has), keeps the
 /// distance its weapon likes, strafes, walks around obstacles, fetches a kit when hurt, leads
 /// its shots with a wandering error, and uses its ability when it makes sense.
+/// <para>
+/// Against people it plays worse on purpose (bots are there to be beaten): it would rather fight
+/// another bot, at most <see cref="MechArena.MaxBotsOnHuman"/> bots go for the same person, it reacts
+/// slower, aims wider, leads only part of the way (a strafing player dodges) and fires in volleys
+/// with pauses. The arena also scales its damage to people (<see cref="MechArena.BotDamageToHumans"/>).
+/// </para>
 /// </summary>
 internal sealed class MechBrain(int seed)
 {
@@ -160,6 +166,15 @@ internal sealed class MechBrain(int seed)
     private (float X, float Z) _goal = (float.NaN, float.NaN);
     private bool _hasGoal;
     private bool _retreat;
+    /// <summary>How much of the target's motion the aim leads by (1 = all of it).</summary>
+    private float _leadShare = 1;
+    /// <summary>Volleys against a person: fire while it runs, then hold while it runs again.</summary>
+    private float _volley;
+    private bool _holding;
+    private bool _targetHuman;
+
+    /// <summary>Aim errors (radians, the most the wandering error reaches): at a bot, at a person.</summary>
+    public const float AimErrorAtBot = 0.12f, AimErrorAtHuman = 0.26f;
 
     public byte Target => _target;
 
@@ -183,9 +198,18 @@ internal sealed class MechBrain(int seed)
         if (_aimErrorTimer <= 0)
         {
             _aimErrorTimer = 0.3f + (float)_random.NextDouble() * 0.4f;
-            _aimErrorTarget = ((float)_random.NextDouble() * 2 - 1) * 0.12f;
+            var spread = _targetHuman ? AimErrorAtHuman : AimErrorAtBot;
+            _aimErrorTarget = ((float)_random.NextDouble() * 2 - 1) * spread;
         }
         _aimError += (_aimErrorTarget - _aimError) * MathF.Min(1, dt * 4);
+        _volley -= dt;
+        if (_volley <= 0)
+        {
+            _holding = !_holding;
+            _volley = _holding
+                ? 0.6f + (float)_random.NextDouble() * 0.7f
+                : 1.0f + (float)_random.NextDouble() * 1.2f;
+        }
 
         _think -= dt;
         if (_think <= 0)
@@ -214,8 +238,16 @@ internal sealed class MechBrain(int seed)
             var score = d * (arena.Map.LineOfSight(bot.X, bot.Z, other.X, other.Z) ? 0.6f : 1f);
             if (other.Protected > 0)
                 score += 30;
-            if (other.Id == bot.LastAttacker && arena.Time - bot.LastHitAt < 3)
+            var revenge = other.Id == bot.LastAttacker && arena.Time - bot.LastHitAt < 3;
+            if (revenge)
                 score *= 0.7f;
+            else if (!other.IsBot)
+            {
+                // A person is a less tempting target, and never one for a whole pack.
+                score *= 1.4f;
+                if (other.Id != _target && Hunters(arena, bot, other.Id) >= MechArena.MaxBotsOnHuman)
+                    score += 1000;
+            }
             if (score < bestScore)
             {
                 bestScore = score;
@@ -226,7 +258,15 @@ internal sealed class MechBrain(int seed)
                              bestScore < 0.7f * ScoreOf(arena, bot, current)))
         {
             if (best.Id != _target)
-                _reaction = 0.35f + (float)_random.NextDouble() * 0.25f;
+            {
+                _targetHuman = !best.IsBot;
+                _reaction = _targetHuman
+                    ? 0.7f + (float)_random.NextDouble() * 0.5f
+                    : 0.35f + (float)_random.NextDouble() * 0.25f;
+                _leadShare = _targetHuman
+                    ? 0.2f + (float)_random.NextDouble() * 0.5f
+                    : 0.8f + (float)_random.NextDouble() * 0.2f;
+            }
             _target = best.Id;
         }
         else if (best == null)
@@ -286,9 +326,23 @@ internal sealed class MechBrain(int seed)
         };
     }
 
-    private float ScoreOf(MechArena arena, Mech bot, Mech other)
-        => MathF.Sqrt(MechArena.Dist2(bot.X, bot.Z, other.X, other.Z)) *
-           (arena.Map.LineOfSight(bot.X, bot.Z, other.X, other.Z) ? 0.6f : 1f);
+    /// <summary>How many other bots are after this mech now.</summary>
+    private static int Hunters(MechArena arena, Mech bot, byte id)
+    {
+        var n = 0;
+        foreach (var other in arena.Mechs)
+            if (other != bot && other.Brain?.Target == id && !other.Dead)
+                n++;
+        return n;
+    }
+
+    private static float ScoreOf(MechArena arena, Mech bot, Mech other)
+    {
+        var score = MathF.Sqrt(MechArena.Dist2(bot.X, bot.Z, other.X, other.Z)) *
+                    (arena.Map.LineOfSight(bot.X, bot.Z, other.X, other.Z) ? 0.6f : 1f);
+        var revenge = other.Id == bot.LastAttacker && arena.Time - bot.LastHitAt < 3;
+        return revenge ? score * 0.7f : other.IsBot ? score : score * 1.4f;
+    }
 
     private static (float X, float Z)? NearestKit(MechArena arena, Mech bot)
     {
@@ -364,13 +418,13 @@ internal sealed class MechBrain(int seed)
         var dx = target.X - bot.X;
         var dz = target.Z - bot.Z;
         var d = MathF.Sqrt(dx * dx + dz * dz);
-        var lead = d / weapon.Speed;
+        var lead = d / weapon.Speed * _leadShare;
         var ax = target.X + target.Vx * lead - bot.X;
         var az = target.Z + target.Vz * lead - bot.Z;
         bot.Aim = MathF.Atan2(ax, -az) + _aimError;
         var off = MathF.Abs(MathF.IEEERemainder(bot.Aim - bot.Torso, MathF.Tau));
         var tolerance = weapon.Splash > 0 ? 0.25f : 0.15f;
-        bot.Fire = _reaction <= 0 && target.Protected <= 0 && d < weapon.Range * 0.97f && off < tolerance &&
+        bot.Fire = _reaction <= 0 && !(_targetHuman && _holding) && target.Protected <= 0 && d < weapon.Range * 0.97f && off < tolerance &&
                    arena.Map.Cast(bot.X, bot.Z, target.X, target.Z, 0.2f) >= 1;
     }
 }

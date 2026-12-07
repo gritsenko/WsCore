@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { footOffset, twoBone } from './MechRig';
+import { footOffset, knockCurve, twoBone } from './MechRig';
 
 /** Forward kinematics of the planar chain (root angle from the rest direction, then the middle). */
 function end(upper: number, lower: number, root: number, middle: number): [number, number] {
@@ -34,5 +34,19 @@ describe('footOffset', () => {
     expect(footOffset(0.75, 2, 0.5).up).toBeCloseTo(0.5, 5);
     expect(footOffset(1, 2, 0.5).along).toBeCloseTo(1, 5);
     expect(footOffset(0.999, 2, 0.5).along).toBeCloseTo(1, 2);
+  });
+});
+
+describe('knockCurve', () => {
+  it('peaks at the amount soon after the hit and settles back', () => {
+    expect(knockCurve(0, 0.3, 0)).toBe(0);
+    expect(knockCurve(0, 0.3, 0.05)).toBeCloseTo(0.3);
+    expect(knockCurve(0, 0.3, 0.5)).toBeLessThan(0.01);
+    expect(knockCurve(0, 0.3, Infinity)).toBe(0);
+  });
+
+  it('carries on from an earlier knock without a jump', () => {
+    expect(knockCurve(0.2, 0.3, 0)).toBeCloseTo(0.2);
+    expect(knockCurve(0.2, 0, 0.4)).toBeLessThan(0.01);
   });
 });

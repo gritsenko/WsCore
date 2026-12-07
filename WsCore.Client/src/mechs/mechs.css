@@ -1,14 +1,32 @@
+/*
+ * The HUD is pixel art on the arena's grid: every size is a whole number of HUD units `--u`
+ * (half an arena pixel, set by main.ts), the font is a pixel font whose pixel is one unit
+ * (Tiny5 at 8u), panels wear 9-slice frames drawn into canvases (hud/PixelArt.ts → --frame-*),
+ * and text has a one-unit dark outline instead of a blurred shadow.
+ */
 :root {
+  --u: 2px;
   color-scheme: dark;
-  font-family: 'Courier New', monospace;
-  color: #f6ead2;
+  font-family: 'Tiny5', 'Courier New', monospace;
+  font-size: calc(8 * var(--u));
+  line-height: calc(10 * var(--u));
+  color: #f4ecd2;
   background: #2a1a12;
-  --panel: rgb(28 18 14 / 72%);
-  --panel-edge: rgb(255 226 180 / 14%);
+  --ink-dark: #16120d;
+  --dim: #b8ae8c;
   --own: #6ee07a;
-  --enemy: #ff6a52;
+  --own-light: #b6ffb0;
+  --enemy: #ff5a44;
+  --enemy-light: #ffb19f;
   --accent: #f0b43c;
   --plasma: #7fe9ff;
+  --outline:
+    var(--u) 0 0 var(--ink-dark), calc(-1 * var(--u)) 0 0 var(--ink-dark),
+    0 var(--u) 0 var(--ink-dark), 0 calc(-1 * var(--u)) 0 var(--ink-dark),
+    var(--u) var(--u) 0 var(--ink-dark), calc(-1 * var(--u)) var(--u) 0 var(--ink-dark),
+    var(--u) calc(-1 * var(--u)) 0 var(--ink-dark),
+    calc(-1 * var(--u)) calc(-1 * var(--u)) 0 var(--ink-dark),
+    0 calc(2 * var(--u)) 0 var(--ink-dark);
 }
 
 body {
@@ -17,6 +35,8 @@ body {
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
+  -webkit-font-smoothing: none;
+  font-smooth: never;
 }
 
 [hidden] {
@@ -45,6 +65,53 @@ main,
   pointer-events: none;
 }
 
+canvas,
+img,
+.icon {
+  image-rendering: pixelated;
+}
+
+.icon {
+  display: inline-block;
+  width: calc(11 * var(--u));
+  height: auto;
+  vertical-align: middle;
+}
+
+/* ---- frames: riveted metal plates and sunken wells ---- */
+
+.plate {
+  box-sizing: border-box;
+  border: calc(4 * var(--u)) solid transparent;
+  border-image: var(--frame-panel) 4 fill / calc(4 * var(--u));
+  image-rendering: pixelated;
+}
+
+.well {
+  box-sizing: border-box;
+  border: calc(3 * var(--u)) solid transparent;
+  border-image: var(--frame-inset) 3 fill / calc(3 * var(--u));
+  image-rendering: pixelated;
+}
+
+.button {
+  color: inherit;
+  font: inherit;
+  border-image-source: var(--frame-button);
+  cursor: pointer;
+  text-shadow: var(--outline);
+}
+
+.button:hover,
+.button:focus-visible {
+  border-image-source: var(--frame-accent);
+  outline: none;
+}
+
+.button:active {
+  translate: 0 var(--u);
+}
+
 /* ---- name tags and hp bars over the mechs ---- */
 
 .tag {
@@ -53,200 +120,214 @@ main,
   top: 0;
   display: grid;
   justify-items: center;
-  gap: 2px;
+  gap: var(--u);
   translate: -50% -100%;
-  font-size: 11px;
-  font-weight: bold;
   white-space: nowrap;
-  text-shadow:
-    0 1px 0 #1a100b,
-    1px 0 0 #1a100b,
-    -1px 0 0 #1a100b,
-    0 -1px 0 #1a100b;
+  text-shadow: var(--outline);
 }
 
 .tag .bar {
-  width: 44px;
-  height: 5px;
+  width: calc(26 * var(--u));
+  height: calc(3 * var(--u));
+  background: rgb(22 18 13 / 85%);
+  box-shadow: 0 0 0 var(--u) var(--ink-dark);
+}
+
+.tag .bar i {
+  --hp: var(--enemy);
+  --hp-light: var(--enemy-light);
+  mask: repeating-linear-gradient(
+    90deg,
+    #000 0 calc(2 * var(--u)),
+    transparent calc(2 * var(--u)) calc(3 * var(--u))
+  );
 }
 
 .tag.own .bar i {
-  background: var(--own);
+  --hp: var(--own);
+  --hp-light: var(--own-light);
+}
+
+.tag.protected .bar i {
+  --hp: #f4ecd2;
+  --hp-light: #fff;
 }
 
 .tag.bot span::after {
   content: ' · бот';
-  font-weight: normal;
-  opacity: 0.7;
-}
-
-.tag.protected .bar i {
-  background: #f6ead2;
+  color: var(--dim);
 }
 
 .bar {
   position: relative;
-  background: rgb(20 12 9 / 80%);
-  border: 1px solid rgb(20 12 9 / 90%);
-  border-radius: 2px;
   overflow: hidden;
 }
 
 .bar i {
+  --hp: var(--own);
+  --hp-light: var(--own-light);
   position: absolute;
   inset: 0 auto 0 0;
   width: 100%;
-  background: var(--enemy);
-  transition: width 0.12s linear;
+  background: linear-gradient(var(--hp-light) 0 var(--u), var(--hp) var(--u));
+  transition: width 0.12s steps(3);
 }
+
+/* ---- flying damage numbers (hud/DamageNumbers.ts places them) ---- */
 
 .damage-number {
   position: absolute;
   left: 0;
   top: 0;
-  translate: -50% -100%;
-  font-size: 13px;
-  font-weight: bold;
-  color: #fff3c4;
-  text-shadow:
-    0 1px 0 #1a100b,
-    1px 0 0 #1a100b,
-    -1px 0 0 #1a100b;
-  animation: rise 0.7s ease-out forwards;
+  transform-origin: 50% 100%;
+  color: #ffe27a;
+  text-shadow: var(--outline);
+  white-space: nowrap;
+  will-change: transform;
 }
 
-.damage-number.mine {
-  color: var(--accent);
-  font-size: 15px;
+.damage-number.big {
+  font-size: calc(16 * var(--u));
+  line-height: calc(16 * var(--u));
+  color: #ffb43c;
 }
 
 .damage-number.taken {
   color: var(--enemy);
 }
 
-@keyframes rise {
-  to {
-    translate: -50% -260%;
-    opacity: 0;
-  }
+.damage-number.taken.big {
+  color: #ff3a2a;
 }
 
 /* ---- top: leaders and the clock ---- */
 
 .top {
   position: absolute;
-  top: 10px;
+  top: calc(4 * var(--u));
   left: 50%;
   translate: -50% 0;
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
+  align-items: stretch;
+  gap: calc(2 * var(--u));
   pointer-events: none;
 }
 
 .clock {
   display: grid;
   justify-items: center;
-  padding: 4px 14px 5px;
-  background: var(--panel);
-  border: 1px solid var(--panel-edge);
-  border-radius: 8px;
+  align-content: center;
+  padding: 0 calc(4 * var(--u));
 }
 
 #timer {
-  font-size: 22px;
-  font-weight: bold;
-  letter-spacing: 1px;
+  font-size: calc(16 * var(--u));
+  line-height: calc(16 * var(--u));
+  letter-spacing: var(--u);
+  color: #fff6dc;
+  text-shadow: var(--outline);
 }
 
 #phase {
-  font-size: 10px;
-  opacity: 0.75;
+  color: var(--dim);
 }
 
 .leaders {
   display: grid;
-  gap: 2px;
+  align-content: center;
   margin: 0;
-  padding: 5px 10px;
+  padding: 0 calc(3 * var(--u));
   list-style: none;
-  background: var(--panel);
-  border: 1px solid var(--panel-edge);
-  border-radius: 8px;
-  font-size: 12px;
-  min-width: 150px;
+  min-width: calc(80 * var(--u));
 }
 
 .leaders li {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
+  gap: calc(6 * var(--u));
+  text-shadow: var(--outline);
 }
 
 .leaders li.own {
   color: var(--own);
 }
 
-.leaders .dot {
+.leaders .place {
   display: inline-block;
-  width: 8px;
-  height: 8px;
-  margin-right: 5px;
-  border-radius: 2px;
+  width: calc(9 * var(--u));
+  font-style: normal;
+  color: var(--dim);
+}
+
+.leaders .place .icon {
+  width: calc(7 * var(--u));
   vertical-align: 0;
 }
 
-/* ---- feed, minimap, status ---- */
+.leaders .dot {
+  display: inline-block;
+  width: calc(3 * var(--u));
+  height: calc(3 * var(--u));
+  margin-right: calc(3 * var(--u));
+  box-shadow: 0 0 0 var(--u) var(--ink-dark);
+  vertical-align: calc(1 * var(--u));
+}
+
+/* ---- minimap, feed, status ---- */
 
 .minimap {
   position: absolute;
-  top: 10px;
-  left: 10px;
-  width: 96px;
-  height: 96px;
-  image-rendering: pixelated;
-  background: var(--panel);
-  border: 1px solid var(--panel-edge);
-  border-radius: 50%;
+  top: calc(4 * var(--u));
+  left: calc(4 * var(--u));
+  line-height: 0;
+  pointer-events: none;
+}
+
+.minimap canvas {
+  width: calc(64 * var(--u));
+  height: calc(64 * var(--u));
 }
 
 .feed {
   position: absolute;
-  top: 10px;
-  right: 10px;
+  top: calc(4 * var(--u));
+  right: calc(4 * var(--u));
   display: grid;
   justify-items: end;
-  gap: 3px;
+  gap: calc(3 * var(--u));
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 12px;
   pointer-events: none;
 }
 
 .feed li {
-  padding: 3px 8px;
-  background: var(--panel);
-  border-radius: 6px;
-  animation: fade 6s forwards;
+  display: flex;
+  align-items: center;
+  gap: calc(3 * var(--u));
+  padding: 0 calc(3 * var(--u));
+  background: rgb(30 28 22 / 82%);
+  box-shadow: 0 0 0 var(--u) var(--ink-dark);
+  text-shadow: var(--outline);
+  animation: fade 6s steps(1, end) forwards;
 }
 
 .feed li.own {
-  outline: 1px solid var(--accent);
+  box-shadow:
+    0 0 0 var(--u) var(--accent),
+    0 0 0 calc(2 * var(--u)) var(--ink-dark);
 }
 
-.feed b {
-  font-weight: bold;
-}
-
-.feed .weapon {
-  margin: 0 6px;
-  color: var(--accent);
+.feed .icon {
+  width: calc(7 * var(--u));
 }
 
 @keyframes fade {
-  85% {
+  90% {
     opacity: 1;
+  }
+  95% {
+    opacity: 0.5;
   }
   to {
     opacity: 0;
@@ -255,15 +336,13 @@ main,
 
 .status {
   position: absolute;
-  bottom: 118px;
+  bottom: calc(60 * var(--u));
   left: 50%;
   translate: -50% 0;
   margin: 0;
-  padding: 5px 12px;
-  background: var(--panel);
-  border-radius: 6px;
-  font-size: 13px;
+  padding: 0 calc(4 * var(--u));
   text-align: center;
+  text-shadow: var(--outline);
   max-width: calc(100% - 32px);
   pointer-events: none;
 }
@@ -272,121 +351,139 @@ main,
   display: none;
 }
 
-/* ---- own mech and ability ---- */
+/* ---- own mech: portrait, name, hp ---- */
 
 .me {
   position: absolute;
-  left: 12px;
-  bottom: 12px;
-  display: grid;
-  grid-template-columns: 1fr auto;
+  left: calc(4 * var(--u));
+  bottom: calc(4 * var(--u));
+  display: flex;
   align-items: center;
-  gap: 4px 10px;
-  width: min(280px, 46vw);
-  padding: 8px 10px;
-  background: var(--panel);
-  border: 1px solid var(--panel-edge);
-  border-radius: 10px;
+  gap: calc(4 * var(--u));
+  width: calc(170 * var(--u));
+  max-width: calc(100vw - 8 * var(--u));
+  padding: var(--u);
+  pointer-events: none;
 }
 
-.me-name {
-  grid-column: 1 / -1;
-  font-size: 13px;
+.me[data-hurt] {
+  border-image-source: var(--frame-danger);
 }
 
-.me-name span {
-  margin-left: 8px;
-  opacity: 0.7;
+.portrait {
+  flex: none;
+  width: calc(46 * var(--u));
+  height: calc(36 * var(--u));
+}
+
+.me-info {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  text-shadow: var(--outline);
+}
+
+#me-name {
+  font-weight: normal;
+  color: #fff6dc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#me-role {
+  color: var(--dim);
+}
+
+.me-hp {
+  display: flex;
+  align-items: center;
+  gap: calc(3 * var(--u));
+  margin-top: var(--u);
 }
 
 .me .bar {
-  height: 10px;
+  flex: 1;
+  height: calc(11 * var(--u));
 }
 
 .me .bar i {
-  background: var(--own);
+  mask: repeating-linear-gradient(
+    90deg,
+    #000 0 calc(4 * var(--u)),
+    transparent calc(4 * var(--u)) calc(5 * var(--u))
+  );
+}
+
+.me[data-low] .bar i {
+  --hp: var(--enemy);
+  --hp-light: var(--enemy-light);
 }
 
 #me-hp-text {
-  font-size: 13px;
-  font-weight: bold;
+  min-width: calc(20 * var(--u));
+  text-align: right;
+  color: #fff6dc;
 }
+
+/* ---- the ability: a plate with a shutter that drops as it recharges ---- */
 
 .ability {
   position: absolute;
-  right: 18px;
-  bottom: 26px;
+  right: calc(6 * var(--u));
+  bottom: calc(12 * var(--u));
   display: grid;
   place-items: center;
-  width: 76px;
-  height: 76px;
+  width: calc(36 * var(--u));
+  height: calc(36 * var(--u));
   padding: 0;
   color: inherit;
   font: inherit;
-  background: var(--panel);
-  border: 1px solid var(--panel-edge);
-  border-radius: 50%;
   cursor: pointer;
+  text-shadow: var(--outline);
+}
+
+.ability[data-ready] {
+  border-image-source: var(--frame-ready);
+}
+
+.ability[data-active] {
+  border-image-source: var(--frame-accent);
 }
 
 .ability > * {
   grid-area: 1 / 1;
 }
 
-.ability svg {
-  width: 100%;
-  height: 100%;
-  rotate: -90deg;
+.ability-icon .icon {
+  width: calc(22 * var(--u));
 }
 
-.ability-track,
-.ability-ring {
-  fill: none;
-  stroke-width: 3;
-}
-
-.ability-track {
-  stroke: rgb(255 255 255 / 12%);
-}
-
-.ability-ring {
-  stroke: var(--accent);
-  stroke-dasharray: 119.4;
-  stroke-linecap: round;
-  transition: stroke-dashoffset 0.1s linear;
-}
-
-.ability[data-ready] .ability-ring {
-  stroke: var(--own);
-}
-
-.ability[data-active] {
-  border-color: var(--plasma);
-  box-shadow: 0 0 0 3px rgb(127 233 255 / 30%);
-}
-
-.ability-icon svg {
-  width: 30px;
-  height: 30px;
-  rotate: 0deg;
+.ability-cooldown {
+  align-self: start;
+  justify-self: stretch;
+  height: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    rgb(10 9 7 / 70%) 0 var(--u),
+    rgb(10 9 7 / 55%) var(--u) calc(2 * var(--u))
+  );
 }
 
 .ability-time {
-  font-size: 15px;
-  font-weight: bold;
-  text-shadow: 0 1px 0 #1a100b;
+  font-size: calc(16 * var(--u));
+  line-height: calc(16 * var(--u));
 }
 
-.ability:not([data-ready]) .ability-icon {
-  opacity: 0.35;
-}
-
-.ability kbd {
+.key {
   align-self: end;
-  margin-bottom: -16px;
+  margin-bottom: calc(-12 * var(--u));
+  padding: 0 calc(2 * var(--u));
   font: inherit;
-  font-size: 10px;
-  opacity: 0.7;
+  color: var(--dim);
+  background: rgb(22 18 13 / 90%);
+  box-shadow: 0 0 0 var(--u) var(--ink-dark);
+  text-shadow: none;
 }
 
 /* ---- picker, results, scores ---- */
@@ -397,114 +494,114 @@ main,
   top: 50%;
   left: 50%;
   translate: -50% -50%;
-  width: min(640px, calc(100% - 32px));
-  max-height: calc(100% - 32px);
+  width: min(calc(320 * var(--u)), calc(100% - 16px));
+  max-height: calc(100% - 16px);
   overflow: auto;
-  box-sizing: border-box;
-  padding: 16px 18px;
-  background: rgb(28 18 14 / 88%);
-  border: 1px solid var(--panel-edge);
-  border-radius: 12px;
+  padding: calc(4 * var(--u)) calc(6 * var(--u));
   text-align: center;
+  text-shadow: var(--outline);
 }
 
 .picker h2,
 .results h2 {
-  margin: 0 0 4px;
-  font-size: 20px;
+  margin: 0 0 calc(2 * var(--u));
+  font-size: calc(16 * var(--u));
+  line-height: calc(18 * var(--u));
+  font-weight: normal;
+  color: #fff6dc;
 }
 
 .picker p,
 .results p {
-  margin: 0 0 12px;
-  opacity: 0.8;
-  font-size: 13px;
+  margin: 0 0 calc(5 * var(--u));
+  color: var(--dim);
 }
 
 .callsign {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  margin: 0 0 12px;
-  font-size: 13px;
+  gap: calc(4 * var(--u));
+  margin: 0 0 calc(5 * var(--u));
 }
 
 .callsign input {
-  width: 12em;
-  padding: 5px 8px;
-  color: inherit;
+  width: calc(90 * var(--u));
+  padding: 0 calc(2 * var(--u));
+  color: #fff6dc;
   font: inherit;
-  background: rgb(255 226 180 / 8%);
-  border: 1px solid var(--panel-edge);
-  border-radius: 6px;
+  background: none;
+  outline: none;
+}
+
+.callsign input:focus {
+  border-image-source: var(--frame-accent);
+  border-image-slice: 4 fill;
+  border-width: calc(3 * var(--u));
+  border-image-width: calc(3 * var(--u));
 }
 
 .training {
-  margin-top: 12px;
-  padding: 8px 16px;
-  color: inherit;
-  font: inherit;
-  background: rgb(255 226 180 / 10%);
-  border: 1px solid var(--panel-edge);
-  border-radius: 8px;
-  cursor: pointer;
+  margin-top: calc(5 * var(--u));
+  padding: 0 calc(6 * var(--u));
 }
 
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(calc(84 * var(--u)), 1fr));
+  gap: calc(4 * var(--u));
 }
 
 .card {
   display: grid;
-  gap: 6px;
-  padding: 10px;
+  gap: calc(2 * var(--u));
+  padding: calc(2 * var(--u));
   color: inherit;
   font: inherit;
   text-align: left;
-  background: rgb(255 226 180 / 6%);
-  border: 2px solid transparent;
-  border-radius: 10px;
+  text-shadow: var(--outline);
+  border: calc(3 * var(--u)) solid transparent;
+  border-image: var(--frame-inset) 3 fill / calc(3 * var(--u));
+  image-rendering: pixelated;
   cursor: pointer;
 }
 
 .card:hover,
 .card:focus-visible {
-  background: rgb(255 226 180 / 11%);
+  border-image: var(--frame-button) 4 fill / calc(3 * var(--u));
   outline: none;
 }
 
 .card[aria-pressed='true'] {
-  border-color: var(--accent);
+  border-image: var(--frame-accent) 4 fill / calc(3 * var(--u));
 }
 
 .card canvas {
   width: 100%;
   aspect-ratio: 4 / 3;
-  image-rendering: pixelated;
   background: rgb(0 0 0 / 22%);
-  border-radius: 6px;
 }
 
 .card b {
-  font-size: 16px;
+  font-weight: normal;
+  font-size: calc(16 * var(--u));
+  line-height: calc(16 * var(--u));
+  color: #fff6dc;
 }
 
 .card small {
-  opacity: 0.7;
+  font-size: inherit;
+  color: var(--dim);
 }
 
 .card dl {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 2px 8px;
+  gap: 0 calc(4 * var(--u));
   margin: 0;
-  font-size: 12px;
 }
 
 .card dt {
-  opacity: 0.65;
+  color: var(--dim);
 }
 
 .card dd {
@@ -514,20 +611,19 @@ main,
 .results table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
 }
 
 .results th {
   font-weight: normal;
-  opacity: 0.6;
+  color: var(--dim);
   text-align: right;
-  padding: 4px 6px;
+  padding: 0 calc(3 * var(--u));
 }
 
 .results td {
-  padding: 4px 6px;
+  padding: var(--u) calc(3 * var(--u));
   text-align: right;
-  border-top: 1px solid rgb(255 226 180 / 8%);
+  border-top: var(--u) solid rgb(244 236 210 / 10%);
 }
 
 .results th:nth-child(2),
@@ -537,30 +633,26 @@ main,
 
 .results tr.own td {
   color: var(--own);
-  font-weight: bold;
 }
 
 .results tr.bot td:nth-child(2)::after {
   content: ' · бот';
-  opacity: 0.6;
-  font-weight: normal;
+  color: var(--dim);
 }
 
 .scores {
-  top: 120px;
+  top: calc(40 * var(--u));
   translate: -50% 0;
 }
 
-/* ---- touch ---- */
-
 .keyboard {
   position: absolute;
-  bottom: 4px;
+  bottom: var(--u);
   left: 50%;
   translate: -50% 0;
   margin: 0;
-  font-size: 11px;
-  opacity: 0.55;
+  color: var(--dim);
+  text-shadow: var(--outline);
   white-space: nowrap;
   pointer-events: none;
 }
@@ -595,8 +687,8 @@ main,
   height: 124px;
   translate: -50% -50%;
   border-radius: 50%;
-  background: rgb(28 18 14 / 30%);
-  border: 2px solid rgb(255 226 180 / 16%);
+  background: rgb(22 18 13 / 35%);
+  border: var(--u) solid rgb(244 236 210 / 22%);
   opacity: 0.55;
   pointer-events: none;
   transition: opacity 0.15s;
@@ -615,8 +707,8 @@ main,
   height: 54px;
   margin: -27px 0 0 -27px;
   border-radius: 50%;
-  background: rgb(255 240 210 / 60%);
-  box-shadow: 0 2px 0 rgb(0 0 0 / 25%);
+  background: rgb(244 236 210 / 60%);
+  box-shadow: 0 0 0 var(--u) var(--ink-dark);
 }
 
 .touch .fire {
@@ -628,10 +720,11 @@ main,
   width: 112px;
   height: 112px;
   border-radius: 50%;
-  color: #2a1a12;
-  background: rgb(246 234 210 / 82%);
-  border: 3px solid rgb(255 255 255 / 55%);
-  box-shadow: 0 3px 0 rgb(0 0 0 / 30%);
+  background: rgb(214 154 42 / 88%);
+  box-shadow:
+    inset 0 calc(2 * var(--u)) 0 #ffe08a,
+    inset 0 calc(-2 * var(--u)) 0 #7a4f12,
+    0 0 0 var(--u) var(--ink-dark);
   touch-action: none;
 }
 
@@ -639,22 +732,21 @@ main,
   grid-area: 1 / 1;
 }
 
-.fire-icon svg {
-  width: 44px;
-  height: 44px;
+.fire-icon .icon {
+  width: calc(22 * var(--u));
 }
 
 .fire-knob {
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  border: 3px solid var(--enemy);
+  border: calc(2 * var(--u)) solid var(--enemy);
   opacity: 0;
   pointer-events: none;
 }
 
 .fire[data-held] {
-  background: rgb(255 214 120 / 92%);
+  background: rgb(255 208 106 / 94%);
   scale: 0.95;
 }
 
@@ -669,12 +761,12 @@ main,
 .touch .ability {
   right: 150px;
   bottom: 40px;
-  width: 70px;
-  height: 70px;
+  width: calc(32 * var(--u));
+  height: calc(32 * var(--u));
   touch-action: none;
 }
 
-.touch .ability kbd {
+.touch .ability .key {
   display: none;
 }
 
@@ -682,56 +774,63 @@ main,
   display: grid;
   place-items: center;
   position: absolute;
-  top: 116px;
-  right: 10px;
-  width: 40px;
-  height: 40px;
+  top: calc(76 * var(--u));
+  right: calc(4 * var(--u));
+  width: calc(22 * var(--u));
+  height: calc(22 * var(--u));
   padding: 0;
-  color: inherit;
-  background: var(--panel);
-  border: 1px solid var(--panel-edge);
-  border-radius: 8px;
   touch-action: none;
 }
 
 .scores-button svg {
-  width: 22px;
-  height: 22px;
+  width: calc(11 * var(--u));
+  height: calc(11 * var(--u));
 }
 
 .touch .me {
   left: 50%;
   translate: -50% 0;
-  bottom: 12px;
-  width: min(220px, 30vw);
-  padding: 5px 9px;
-  font-size: 12px;
+  width: min(calc(130 * var(--u)), 40vw);
+}
+
+.touch .portrait {
+  display: none;
 }
 
 /* A tall phone: the bottom is the thumbs', the panel goes up under the clock. */
 @media (max-aspect-ratio: 1/1) {
+  .touch .minimap canvas {
+    width: calc(48 * var(--u));
+    height: calc(48 * var(--u));
+  }
+
   .touch .me {
+    left: calc(4 * var(--u));
+    translate: none;
     bottom: auto;
-    top: 112px;
-    width: min(240px, 56vw);
+    top: calc(64 * var(--u));
+    width: min(calc(130 * var(--u)), 64vw);
+  }
+
+  .touch .feed.feed {
+    top: calc(112 * var(--u));
   }
 }
 
 .touch .status {
-  bottom: 150px;
+  bottom: 160px;
 }
 
 .touch .feed {
-  top: 164px;
+  top: calc(102 * var(--u));
 }
 
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .leaders {
     display: none;
   }
 
   .feed {
-    top: 112px;
-    font-size: 11px;
+    top: calc(76 * var(--u));
   }
 }
