@@ -308,7 +308,11 @@ public class GameAnalyticsTests
         await Beat(h, anonymous, gameId, Sid(2), 5_000, ended: true, visitor: "visitor-0123456789abcdef");
         clock.Now += 86_400_000;
         await Beat(h, alice, gameId, Sid(3), 0);
-        clock.Now += 120_000;
+        // Beats as the page sends them: a single 2-minute jump would let a tick close the
+        // session as silent (> GamePlaySessionTimeoutSeconds) before the last beat arrives.
+        clock.Now += 60_000;
+        await Beat(h, alice, gameId, Sid(3), 60_000);
+        clock.Now += 60_000;
         await Beat(h, alice, gameId, Sid(3), 120_000, ended: true);
         await h.Storage.FlushAsync();
 
