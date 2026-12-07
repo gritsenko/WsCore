@@ -117,6 +117,29 @@ public static class GameServerHostingExtensions
     }
 
     /// <summary>
+    /// Reads <c>X-Forwarded-For</c> / <c>-Proto</c> from the proxies in
+    /// <see cref="GameServerOptions.KnownProxies"/> only (HAProxy), so per-IP limits see the
+    /// client. Call first in the pipeline. Nothing is trusted when the list is empty.
+    /// </summary>
+    public static WebApplication UseKnownProxies(this WebApplication app)
+    {
+        var proxies = app.Services.GetRequiredService<GameServerOptions>().KnownProxies;
+        if (proxies.Length == 0)
+            return app;
+        var forwarded = new Microsoft.AspNetCore.Builder.ForwardedHeadersOptions
+        {
+            ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor |
+                Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto,
+        };
+        forwarded.KnownProxies.Clear();
+        forwarded.KnownIPNetworks.Clear();
+        foreach (var proxy in proxies)
+            forwarded.KnownProxies.Add(System.Net.IPAddress.Parse(proxy));
+        app.UseForwardedHeaders(forwarded);
+        return app;
+    }
+
+    /// <summary>
     /// Adds the WebSocket middleware (with keep-alive pings so half-open connections are
     /// detected and dropped) and maps the /ws, /health and /info endpoints.
     /// </summary>
@@ -127,6 +150,8 @@ public static class GameServerHostingExtensions
         app.UseCors();
         app.UseAgentAuth(); // /agent/mcp needs a personal token
         app.Map(wsPath, WebSocketHandler.HandleWebSocket);
+        // A game's own socket to its server module, wherever the game is hosted (Games/Live).
+        app.MapGet("/live/{slug}", WsServer.Games.Live.LiveSocket.Handle);
         app.MapGameHealth();
         // Dashboard JSON: connections, game-world players, room occupancy, process stats.
         app.MapGet("/info", (ServerInfoProvider provider) => provider.GetInfo());

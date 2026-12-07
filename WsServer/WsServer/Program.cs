@@ -37,6 +37,10 @@ if (app.Environment.IsDevelopment())
     app.UseDeveloperExceptionPage();
 }
 
+// The client's address from HAProxy's X-Forwarded-For (GameServer:KnownProxies only), for
+// the live socket's per-IP limit.
+app.UseKnownProxies();
+
 // The games origin (GameServer:GamesOrigin — another host name pointing at this same
 // process) serves game builds and nothing else; it must answer before the client's files.
 app.UseGamesOrigin();

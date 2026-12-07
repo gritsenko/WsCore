@@ -8,7 +8,6 @@ import {
   type CityProfile,
   type CityState,
 } from '../city/CityBridge';
-import { liveBridgeSource, liveInputBytes, liveInputIntervalMs } from './LiveBridge';
 
 /** A held loading screen is dropped after this anyway (a build that died while loading). */
 const SPLASH_MAX_HOLD_MS = 3 * 60 * 1000;
@@ -59,8 +58,6 @@ export interface GameHostOptions {
   leaderboard?: JamBridgeHooks['leaderboard'];
   event?: JamBridgeHooks['event'];
   cityInput?: (keys: number) => void;
-  /** Bytes from the game for its server module (the generic live channel; validated, paced). */
-  liveInput?: (data: Uint8Array) => void;
   /** A Voxel City garage / order action from the game (validated). */
   cityAction?: (action: CityAction, arg: number) => void;
   /** "Leave" was pressed. */
@@ -102,8 +99,6 @@ export default class GameHost {
   /** The latest profile, re-sent when the game (re)starts and says hello. */
   private cityProfile: CityProfile | null = null;
   private lastCityAction = -Infinity;
-  private lastLiveInput = -Infinity;
-  private pendingLiveInput: Uint8Array | null = null;
 
   constructor(
     game: PortalGame,
@@ -262,28 +257,6 @@ export default class GameHost {
     this.postCity({ notice });
   }
 
-  /** A frame from the game's server module (GameFrameEvent). */
-  liveFrame(data: Uint8Array): void {
-    this.postLive({ frame: toArrayBuffer(data) });
-  }
-
-  /** A reliable event from the game's server module (GameDataEvent). */
-  liveData(data: Uint8Array): void {
-    this.postLive({ data: toArrayBuffer(data) });
-  }
-
-  private postLive(message: Record<string, unknown>): void {
-    if (!this.options.liveInput) return;
-    try {
-      this.frame.contentWindow?.postMessage(
-        { source: liveBridgeSource, ...message },
-        this.frameOrigin
-      );
-    } catch {
-      /* the frame went away mid-message */
-    }
-  }
-
   private postCity(message: Record<string, unknown>): void {
     if (!this.options.cityInput) return;
     try {
@@ -312,12 +285,6 @@ export default class GameHost {
 
   private readonly onMessage = (e: MessageEvent): void => {
     if (!isFromFrame(e, this.frame.contentWindow, this.frameOrigin)) return;
-    if (e.data?.source === liveBridgeSource) {
-      if (!this.options.liveInput) return;
-      const bytes = liveInputBytes(e.data.input);
-      if (bytes) this.sendLiveInput(bytes);
-      return;
-    }
     if (e.data?.source === cityBridgeSource) {
       if (!this.options.cityInput) return;
       const { keys, action, hello } = e.data;
@@ -361,29 +328,6 @@ export default class GameHost {
     this.options.cityInput?.(keys);
   }
 
-  /**
-   * Like the taxi's keys: at most one input per `liveInputIntervalMs` reaches the server; one
-   * sent sooner waits for its turn and only the latest of those waiting goes (inputs are
-   * whole states, so the latest is all that matters).
-   */
-  private sendLiveInput(bytes: Uint8Array): void {
-    const wait = this.lastLiveInput + liveInputIntervalMs - performance.now();
-    if (wait > 0) {
-      const scheduled = this.pendingLiveInput !== null;
-      this.pendingLiveInput = bytes;
-      if (!scheduled) {
-        this.later(() => {
-          const latest = this.pendingLiveInput;
-          this.pendingLiveInput = null;
-          if (latest) this.sendLiveInput(latest);
-        }, wait);
-      }
-      return;
-    }
-    this.lastLiveInput = performance.now();
-    this.options.liveInput?.(bytes);
-  }
-
   private post(type: string, payload: Record<string, unknown>): void {
     try {
       this.frame.contentWindow?.postMessage(
@@ -398,11 +342,8 @@ export default class GameHost {
   // ---- loading screen -------------------------------------------------------------------
 
   private readonly onFrameLoad = (): void => {
-    if (
-      (this.options.cityInput || this.options.liveInput) &&
-      document.activeElement === document.body
-    )
-      this.frame.focus();
+    // Keyboard games get the keys at once, without a click into the frame first.
+    if (document.activeElement === document.body) this.frame.focus();
     // The page's own load: fade unless the game asked to hold it (Jam.gameLoading()).
     if (!this.splashHeld) this.later(() => this.hideSplash(), SPLASH_AFTER_LOAD_MS);
   };
@@ -489,11 +430,4 @@ function button(className: string, text: string, title: string): HTMLButtonEleme
   el.title = title;
   el.setAttribute('aria-label', title);
   return el;
-}
-
-/** The bytes as an ArrayBuffer of exactly their length (a view may share a larger one). */
-function toArrayBuffer(data: Uint8Array): ArrayBuffer {
-  return data.byteOffset === 0 && data.byteLength === data.buffer.byteLength
-    ? (data.buffer as ArrayBuffer)
-    : (data.slice().buffer as ArrayBuffer);
 }

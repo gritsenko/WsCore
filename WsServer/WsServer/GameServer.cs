@@ -180,6 +180,9 @@ public class GameServer : GameServerBase<GameModel>
     // Graceful shutdown: connections are closed and the loop has exited — drop room state.
     protected override void OnStopped() => _roomManager.Dispose();
 
+    // Live sockets are not in the connection manager: close them with the rest.
+    protected override void OnTerminatingConnections() => _live.TerminateAll();
+
     /// <summary>
     /// Get the room manager for external access
     /// </summary>

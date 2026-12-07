@@ -67,6 +67,11 @@ export class Hud {
   /** Card canvases by mech kind (main draws the mechs into them). */
   readonly previews: HTMLCanvasElement[] = [];
   onPick: ((kind: number) => void) | null = null;
+  /** «Тренировка без сервера» (shown while the server cannot be reached). */
+  onTraining: (() => void) | null = null;
+  private readonly callsignRow = $('#callsign-row');
+  private readonly callsignInput = $<HTMLInputElement>('#callsign');
+  private readonly training = $<HTMLButtonElement>('#training');
 
   constructor() {
     this.map = this.minimap.getContext('2d')!;
@@ -74,6 +79,21 @@ export class Hud {
     this.mapBase.width = this.mapBase.height = 96;
     this.drawMapBase();
     for (const spec of rules.mechs) this.cards.appendChild(this.card(spec));
+    this.training.onclick = () => this.onTraining?.();
+  }
+
+  /** The callsign field in the picker (only before joining: the name goes with the connection). */
+  showCallsign(name: string | null): void {
+    this.callsignRow.hidden = name === null;
+    if (name !== null) this.callsignInput.value = name;
+  }
+
+  get callsign(): string {
+    return this.callsignInput.value.trim();
+  }
+
+  showTraining(shown: boolean): void {
+    this.training.hidden = !shown;
   }
 
   private card(spec: MechSpec): HTMLButtonElement {

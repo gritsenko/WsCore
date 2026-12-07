@@ -95,10 +95,6 @@ export type ClientEvents<T extends IPlayer = IPlayer> = {
   cityProfile: (gameId: string, profile: import('../city/CityBridge').CityProfile) => void;
   /** A one-off Voxel City message for us (a fare paid, a fine, a purchase). */
   cityNotice: (gameId: string, notice: import('../city/CityBridge').CityNotice) => void;
-  /** A portal game's frame from its server module (latest-wins on the server; may be skipped). */
-  liveFrame: (gameId: string, data: Uint8Array) => void;
-  /** A portal game's reliable event from its server module. */
-  liveData: (gameId: string, data: Uint8Array) => void;
   /** The server answered an API-token request (our tokens, a new one once, or a refusal). */
   apiTokens: (result: ApiTokensResult) => void;
   /** We are in voice in `roomId`: call `peers` (client ids already there) with these ICE servers. */

@@ -341,12 +341,6 @@ export default class LobbyState {
       this.client.on('cityNotice', (gameId, notice) => {
         if (this.host?.game.id === gameId) this.host.cityNotice(notice);
       }),
-      this.client.on('liveFrame', (gameId, data) => {
-        if (this.host?.game.id === gameId) this.host.liveFrame(data);
-      }),
-      this.client.on('liveData', (gameId, data) => {
-        if (this.host?.game.id === gameId) this.host.liveData(data);
-      }),
       this.client.on('roomJoinFailed', (roomId, error) => this.handleJoinFailed(roomId, error)),
       this.client.on('playerName', (id, name) => this.handlePlayerName(id, name)),
       this.client.on('roomUsers', (msg: RoomUsersUpdateEvent) => this.handleRoomUsersUpdate(msg)),
@@ -1420,8 +1414,6 @@ export default class LobbyState {
         game.slug === citySlug
           ? (action, arg) => this.client.sendCityAction(game.id, action, arg)
           : undefined,
-      // Any game may talk to a server module; one without a module is ignored by the server.
-      liveInput: data => this.client.sendGameInputRequest(game.id, data),
       play: this.playReporter(game),
       leaderboard: (op, board, args) => this.leaderboardCall(game, op, board, args),
     });

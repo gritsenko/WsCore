@@ -11,8 +11,6 @@ export enum ServerEventType {
   SetPlayerHpEvent = 5,
   PlayersTopEvent = 6,
   HeartbeatEvent = 7,
-  GameFrameEvent = 9,
-  GameDataEvent = 10,
   SetPlayerNameEvent = 100,
   UpdatePlayerSlotsEvent = 102,
   PlayerShootingEvent = 103,
@@ -47,7 +45,6 @@ export enum ServerEventType {
 }
 
 export enum ClientMessageType {
-  GameInputRequest = 8,
   GetMapObjectsRequest = 51,
   SetMapObjectRequest = 52,
   DestroyMapObjectRequest = 53,
@@ -115,9 +112,6 @@ import { RoomListEvent } from './protocol/RoomListEvent';
 import { RoomUsersUpdateEvent } from './protocol/RoomUsersUpdateEvent';
 import { JoinRoomResultEvent } from './protocol/JoinRoomResultEvent';
 import { HeartbeatEvent } from './protocol/HeartbeatEvent';
-import { GameFrameEvent } from './protocol/GameFrameEvent';
-import { GameDataEvent } from './protocol/GameDataEvent';
-import { GameInputRequest } from './protocol/GameInputRequest';
 
 import { GetMapObjectsRequest } from './protocol/GetMapObjectsRequest';
 import { DestroyMapObjectRequest } from './protocol/DestroyMapObjectRequest';
@@ -237,8 +231,6 @@ export interface ServerEventHandlers {
   onCityFrameEvent(msg: CityFrameEvent): void;
   onCityProfileEvent(msg: CityProfileEvent): void;
   onCityNoticeEvent(msg: CityNoticeEvent): void;
-  onGameFrameEvent(msg: GameFrameEvent): void;
-  onGameDataEvent(msg: GameDataEvent): void;
   onRoomListEvent(msg: RoomListEvent): void;
   onRoomUsersUpdateEvent(msg: RoomUsersUpdateEvent): void;
   onJoinRoomResultEvent(msg: JoinRoomResultEvent): void;
@@ -355,8 +347,6 @@ export const SERVER_EVENT_ROUTES: { readonly [K in ServerEventType]: ServerEvent
   [ServerEventType.CityFrameEvent]: route(CityFrameEvent, (h, m) => h.onCityFrameEvent(m)),
   [ServerEventType.CityProfileEvent]: route(CityProfileEvent, (h, m) => h.onCityProfileEvent(m)),
   [ServerEventType.CityNoticeEvent]: route(CityNoticeEvent, (h, m) => h.onCityNoticeEvent(m)),
-  [ServerEventType.GameFrameEvent]: route(GameFrameEvent, (h, m) => h.onGameFrameEvent(m)),
-  [ServerEventType.GameDataEvent]: route(GameDataEvent, (h, m) => h.onGameDataEvent(m)),
   [ServerEventType.RoomListEvent]: route(RoomListEvent, (h, m) => h.onRoomListEvent(m)),
   [ServerEventType.RoomUsersUpdateEvent]: route(RoomUsersUpdateEvent, (h, m) =>
     h.onRoomUsersUpdateEvent(m)
@@ -461,8 +451,6 @@ export default class WsConnection<T extends IPlayer = IPlayer> implements Server
   onCityFrameEvent(_msg: CityFrameEvent): void {}
   onCityProfileEvent(_msg: CityProfileEvent): void {}
   onCityNoticeEvent(_msg: CityNoticeEvent): void {}
-  onGameFrameEvent(_msg: GameFrameEvent): void {}
-  onGameDataEvent(_msg: GameDataEvent): void {}
   onRoomListEvent(_msg: RoomListEvent): void {}
   onRoomUsersUpdateEvent(_msg: RoomUsersUpdateEvent): void {}
   onJoinRoomResultEvent(_msg: JoinRoomResultEvent): void {}
@@ -930,14 +918,6 @@ export default class WsConnection<T extends IPlayer = IPlayer> implements Server
     const request = new GamePlayBeatRequest();
     Object.assign(request, beat);
     this.sendMessage(ClientMessageType.GamePlayBeatRequest, GamePlayBeatRequest.serialize(request));
-  }
-
-  /** Bytes from a portal game to its server module (the generic live channel). */
-  sendGameInputRequest(gameId: string, data: Uint8Array): void {
-    const request = new GameInputRequest();
-    request.gameId = gameId;
-    request.data = data;
-    this.sendMessage(ClientMessageType.GameInputRequest, GameInputRequest.serialize(request));
   }
 
   sendCityDriveRequest(gameId: string, keys: number): void {

@@ -164,6 +164,20 @@ public sealed class MechArena
         RosterChanged = true;
     }
 
+    /// <summary>
+    /// The mech goes to another connection (the player back after a drop, or their other tab):
+    /// that page numbers its steps afresh, so what was queued and acknowledged is forgotten.
+    /// </summary>
+    public void Reseat(Mech mech, uint clientId)
+    {
+        mech.ClientId = clientId;
+        mech.Inputs.Clear();
+        mech.AnyQueued = false;
+        mech.Ack = 0;
+        mech.MoveX = mech.MoveZ = 0;
+        mech.Fire = mech.Ability = false;
+    }
+
     /// <summary>The kind the mech comes back as (at once while it is dead).</summary>
     public void Choose(Mech mech, byte kind)
     {

@@ -157,12 +157,16 @@ public abstract class GameServerBase<TGameModel> : IGameServer<TGameModel>, IHos
     /// <summary>Called once the tick loop has exited during StopAsync.</summary>
     protected virtual void OnStopped() { }
 
+    /// <summary>Graceful shutdown begins: close the connections the base class does not know (live sockets).</summary>
+    protected virtual void OnTerminatingConnections() { }
+
     private void TerminateConnections()
     {
         // Set first so a connection accepted from here on is refused rather than registered.
         if (_stopping) return;
         _stopping = true;
 
+        OnTerminatingConnections();
         var connections = _connectionManager.Connections.ToList();
         _logger.LogInformation("Graceful shutdown: closing {Count} connection(s)", connections.Count);
         foreach (var connection in connections)
@@ -304,6 +308,17 @@ public abstract class GameServerBase<TGameModel> : IGameServer<TGameModel>, IHos
     {
         if (_serverLogicProvider.TryGetRequestHandler(type, out var handler) && handler != null)
             _commandQueue.Enqueue(() => handler.Handle(clientId, request));
+    }
+
+    /// <summary>
+    /// Queues <paramref name="action"/> for the tick thread, behind everything queued so far
+    /// (fire and forget; dropped once shutting down). For socket threads other than the main
+    /// one's (the live socket): the action may touch single-threaded state.
+    /// </summary>
+    public void Post(Action action)
+    {
+        if (!_stopping)
+            _commandQueue.Enqueue(action);
     }
 
     /// <summary>

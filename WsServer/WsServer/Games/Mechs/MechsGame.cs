@@ -2,164 +2,202 @@ using WsServer.Games.Live;
 
 namespace WsServer.Games.Mechs;
 
-/// <summary>Voxel Mechs' server module on the live channel (slug <see cref="Slug"/>).</summary>
-public sealed class MechsGame(GameServerOptions options, Leaderboards leaderboards) : ILiveGame
+/// <summary>Voxel Mechs' server module on the live channel (<c>/live/voxel-mechs</c>).</summary>
+public sealed class MechsGame(GameServerOptions options) : ILiveGame
 {
     public const string Slug = "voxel-mechs";
     string ILiveGame.Slug => Slug;
 
-    public ILiveSession Open(LiveContext context) => new MechsSession(context, options, leaderboards);
+    public ILiveSession Open(LiveContext context) => new MechsSession(context, options);
 }
 
 /// <summary>
-/// One arena in a game's room: pages that said hello watch it, and get a mech when there is
-/// room (one per user — another tab watches). Bots fill the arena to <see cref="MechArena.MaxMechs"/>
-/// while anybody plays, and make room for people. The arena sleeps while nobody plays and
-/// starts a fresh match when somebody comes. Tick thread only.
+/// The arena: connections that said hello watch it, and get a mech when there is room (one
+/// per player — another tab of the same player watches, and takes the mech over when the
+/// first one goes). A player whose connection drops keeps the mech for
+/// <see cref="GameServerOptions.MechsHoldSeconds"/> and gets it back on reconnecting. Bots
+/// fill the arena to <see cref="MechArena.MaxMechs"/> while anybody plays, and make room for
+/// people. The arena sleeps while nobody plays and starts a fresh match when somebody comes.
+/// Scores go to the platform's boards from the game itself (Jam SDK). Tick thread only.
 /// </summary>
 public sealed class MechsSession : ILiveSession
 {
-    public const string KillsBoard = "kills";
     private static readonly string[] BotNames =
         ["Ржавчина", "Болт", "Шестерня", "Гайка", "Поршень", "Клапан", "Домкрат", "Заклёпка", "Шуруп", "Тиски"];
-    private const float NameRefreshSeconds = 1;
 
     private sealed class Viewer
     {
         public byte MechId;
-        public uint UserId;
+        public string Player = string.Empty;
         public byte Watching;
     }
 
+    /// <summary>A mech whose player's connection dropped, waiting for them.</summary>
+    private sealed class Hold
+    {
+        public byte MechId;
+        public float Left;
+    }
+
     private readonly LiveContext _context;
-    private readonly Leaderboards _leaderboards;
     private readonly Dictionary<uint, Viewer> _viewers = new();
+    private readonly Dictionary<string, Hold> _holds = new();
+    private readonly List<string> _expired = new();
+    private readonly float _holdSeconds;
     private readonly int _sendEvery;
     private readonly Random _random;
     private int _ticks;
-    private float _nameRefresh;
-    private bool _boardTitled;
 
     public MechArena Arena { get; }
 
-    public MechsSession(LiveContext context, GameServerOptions options, Leaderboards leaderboards)
+    public MechsSession(LiveContext context, GameServerOptions options)
     {
         _context = context;
-        _leaderboards = leaderboards;
+        _holdSeconds = (float)Math.Max(0, options.MechsHoldSeconds);
         _sendEvery = Math.Max(1, options.SnapshotSendEveryTicks);
         var seed = options.MechsSeed != 0 ? options.MechsSeed : System.Random.Shared.Next();
         _random = new Random(seed);
         Arena = new MechArena(seed);
     }
 
-    public void Input(uint clientId, ReadOnlySpan<byte> data)
+    /// <summary>Players whose mech waits for them (tests).</summary>
+    public int Held => _holds.Count;
+
+    public void Input(uint connectionId, ReadOnlySpan<byte> data)
     {
         switch (data[0])
         {
             case MechWire.HelloMessage when data.Length == 2:
-                Join(clientId, data[1]);
+                Join(connectionId, data[1]);
                 break;
             case MechWire.ChooseMessage when data.Length == 2:
-                if (MechOf(clientId) is { } chooser)
+                if (MechOf(connectionId) is { } chooser)
                     Arena.Choose(chooser, data[1]);
                 break;
             case MechWire.InputMessage:
-                if (MechOf(clientId) is { } mech && MechWire.ReadInput(data) is { } steps)
+                if (MechOf(connectionId) is { } mech && MechWire.ReadInput(data) is { } steps)
                     Arena.Queue(mech, steps);
                 break;
         }
     }
 
-    public void Left(uint clientId)
+    public void Left(uint connectionId)
     {
-        if (!_viewers.Remove(clientId, out var viewer))
+        if (!_viewers.Remove(connectionId, out var viewer) || viewer.MechId == 0)
             return;
-        if (viewer.MechId == 0)
+        if (Arena.Find(viewer.MechId) is not { } mech)
             return;
-        Arena.Remove(viewer.MechId);
-        // Another tab of the same user that was only watching takes over.
-        if (viewer.UserId != 0)
-            foreach (var (id, other) in _viewers)
-                if (other.UserId == viewer.UserId && other.MechId == 0)
-                {
-                    Join(id, 0);
-                    break;
-                }
+        // Another tab of the same player that was only watching takes the mech over.
+        foreach (var (id, other) in _viewers)
+            if (other.Player == viewer.Player && other.MechId == 0)
+            {
+                Seat(id, other, mech);
+                return;
+            }
+        if (_holdSeconds > 0)
+        {
+            _holds[viewer.Player] = new Hold { MechId = mech.Id, Left = _holdSeconds };
+            Arena.Reseat(mech, uint.MaxValue); // nobody's connection, still a player's mech: it stands
+            return;
+        }
+        Arena.Remove(mech.Id);
         FillBots();
     }
 
     public void Tick(float dt)
     {
+        if (_holds.Count > 0)
+        {
+            foreach (var (player, hold) in _holds)
+                if ((hold.Left -= dt) <= 0)
+                    _expired.Add(player);
+            foreach (var player in _expired)
+                if (_holds.Remove(player, out var hold))
+                    Arena.Remove(hold.MechId);
+            if (_expired.Count > 0)
+                FillBots();
+            _expired.Clear();
+        }
+
         if (Arena.Humans == 0)
             return; // asleep
 
-        _nameRefresh -= dt;
-        if (_nameRefresh <= 0)
-        {
-            _nameRefresh = NameRefreshSeconds;
-            foreach (var (id, viewer) in _viewers)
-                if (viewer.MechId != 0 && Arena.Find(viewer.MechId) is { } mech)
-                    Arena.Rename(mech, NameOf(id));
-        }
-
         Arena.Tick(dt);
-        if (Arena.MatchEnded)
-            SubmitScores();
         if (++_ticks < _sendEvery && !Arena.MatchEnded && !Arena.MatchStarted)
             return;
         _ticks = 0;
         Flush();
     }
 
-    public void Dispose() => _viewers.Clear();
-
-    private Mech? MechOf(uint clientId)
-        => _viewers.TryGetValue(clientId, out var viewer) && viewer.MechId != 0 ? Arena.Find(viewer.MechId) : null;
-
-    private string NameOf(uint clientId)
+    public void Dispose()
     {
-        var name = _context.NameOf(clientId);
-        return string.IsNullOrWhiteSpace(name) ? "Гость" : name;
+        _viewers.Clear();
+        _holds.Clear();
     }
 
-    private void Join(uint clientId, byte kind)
-    {
-        if (!_viewers.TryGetValue(clientId, out var viewer))
-            _viewers[clientId] = viewer = new Viewer();
-        var userId = _context.UserOf(clientId)?.Id ?? 0;
-        if (viewer.MechId == 0)
-        {
-            viewer.UserId = userId;
-            var otherTab = userId != 0 && _viewers.Any(v => v.Key != clientId && v.Value.UserId == userId && v.Value.MechId != 0);
-            if (otherTab)
-                viewer.Watching = MechWire.WatchOtherTab;
-            else if (Arena.Humans >= MechArena.MaxMechs)
-                viewer.Watching = MechWire.WatchFull;
-            else
-            {
-                if (Arena.Humans == 0)
-                {
-                    // Waking up: a fresh match with fresh bots.
-                    foreach (var sleeper in Arena.Mechs.Where(m => m.IsBot).ToList())
-                        Arena.Remove(sleeper.Id);
-                    Arena.Restart();
-                    Arena.MatchStarted = false;
-                }
-                if (Arena.Mechs.Count >= MechArena.MaxMechs && Arena.Mechs.LastOrDefault(m => m.IsBot) is { } bot)
-                    Arena.Remove(bot.Id);
-                var mech = Arena.Add(clientId, NameOf(clientId), kind)!;
-                viewer.MechId = mech.Id;
-                viewer.Watching = MechWire.WatchNone;
-                FillBots();
-            }
-        }
-        else if (Arena.Find(viewer.MechId) is { } mine)
-            Arena.Choose(mine, kind);
+    private Mech? MechOf(uint connectionId)
+        => _viewers.TryGetValue(connectionId, out var viewer) && viewer.MechId != 0 ? Arena.Find(viewer.MechId) : null;
 
-        // A page that (re)started needs everything again.
-        _context.Send(clientId, MechWire.Welcome(viewer.MechId, viewer.Watching, Arena.MatchNo));
-        _context.Send(clientId, MechWire.Roster(Arena));
-        _context.Frame(MechWire.Frame(Arena), id => id == clientId);
+    private void Join(uint connectionId, byte kind)
+    {
+        if (!_viewers.TryGetValue(connectionId, out var viewer))
+            _viewers[connectionId] = viewer = new Viewer { Player = _context.PlayerOf(connectionId) };
+        if (viewer.MechId != 0)
+        {
+            // A page that restarted: the same mech, maybe another kind for the next life.
+            if (Arena.Find(viewer.MechId) is { } mine)
+                Arena.Choose(mine, kind);
+            Welcome(connectionId, viewer);
+            return;
+        }
+
+        if (_holds.Remove(viewer.Player, out var hold) && Arena.Find(hold.MechId) is { } held)
+        {
+            Arena.Choose(held, kind);
+            Seat(connectionId, viewer, held);
+            return;
+        }
+
+        if (_viewers.Any(v => v.Key != connectionId && v.Value.Player == viewer.Player && v.Value.MechId != 0))
+            viewer.Watching = MechWire.WatchOtherTab;
+        else if (Arena.Humans >= MechArena.MaxMechs)
+            viewer.Watching = MechWire.WatchFull;
+        else
+        {
+            if (Arena.Humans == 0)
+            {
+                // Waking up: a fresh match with fresh bots.
+                foreach (var sleeper in Arena.Mechs.Where(m => m.IsBot).ToList())
+                    Arena.Remove(sleeper.Id);
+                Arena.Restart();
+                Arena.MatchStarted = false;
+            }
+            if (Arena.Mechs.Count >= MechArena.MaxMechs && Arena.Mechs.LastOrDefault(m => m.IsBot) is { } bot)
+                Arena.Remove(bot.Id);
+            var mech = Arena.Add(connectionId, _context.NameOf(connectionId), kind)!;
+            viewer.MechId = mech.Id;
+            viewer.Watching = MechWire.WatchNone;
+            FillBots();
+        }
+        Welcome(connectionId, viewer);
+    }
+
+    /// <summary>A player's existing mech goes to this connection (another tab, or the player back).</summary>
+    private void Seat(uint connectionId, Viewer viewer, Mech mech)
+    {
+        Arena.Reseat(mech, connectionId);
+        Arena.Rename(mech, _context.NameOf(connectionId));
+        viewer.MechId = mech.Id;
+        viewer.Watching = MechWire.WatchNone;
+        Welcome(connectionId, viewer);
+    }
+
+    /// <summary>A page that (re)started needs everything again.</summary>
+    private void Welcome(uint connectionId, Viewer viewer)
+    {
+        _context.Send(connectionId, MechWire.Welcome(viewer.MechId, viewer.Watching, Arena.MatchNo));
+        _context.Send(connectionId, MechWire.Roster(Arena));
+        _context.Frame(MechWire.Frame(Arena), id => id == connectionId);
     }
 
     private void FillBots()
@@ -206,23 +244,5 @@ public sealed class MechsSession : ILiveSession
             _context.SendWhere(MechWire.MatchEnd(Arena), Watches);
         }
         _context.Frame(MechWire.Frame(Arena), Watches);
-    }
-
-    /// <summary>The best kills in a match go to the game's board (identified players).</summary>
-    private void SubmitScores()
-    {
-        if (_context.Game is not { } game)
-            return;
-        foreach (var mech in Arena.Mechs)
-        {
-            if (mech.IsBot || mech.Kills <= 0 || _context.UserOf(mech.ClientId) is not { } user)
-                continue;
-            _leaderboards.Submit(game, user, KillsBoard, mech.Kills, null);
-            if (_boardTitled)
-                continue;
-            _boardTitled = true;
-            if (_leaderboards.BoardsOf(game.Id).FirstOrDefault(b => b.Name == KillsBoard) is { Title: "" })
-                _leaderboards.Configure(game, KillsBoard, "Уничтожений за матч", null, null, null);
-        }
     }
 }

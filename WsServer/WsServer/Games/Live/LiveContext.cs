@@ -1,36 +1,52 @@
-using Game.ServerLogic.Games.Events;
-using WsServer.Abstract;
-using WsServer.Rooms;
-using WsServer.Sessions;
-
 namespace WsServer.Games.Live;
 
-/// <summary>What a <see cref="ILiveSession"/> may know and do: its game, who is there, sending.</summary>
-public sealed class LiveContext(string gameId, IGameMessenger messenger, GameCatalog catalog, RoomManager rooms,
-    SessionManager sessions, float tickSeconds)
+/// <summary>What a <see cref="ILiveSession"/> may know and do: its game, who is connected, sending.</summary>
+public sealed class LiveContext(string slug, IReadOnlyDictionary<uint, ILiveConnection> connections, float tickSeconds)
 {
-    public string GameId { get; } = gameId;
-    public string RoomId => GameCatalog.RoomIdOf(GameId);
+    /// <summary>Down-frame kinds: the first byte of every message the server sends on a live socket.</summary>
+    public const byte DataKind = 1, FrameKind = 2;
+
+    public string Slug { get; } = slug;
     /// <summary>The length of one server tick, seconds.</summary>
     public float TickSeconds { get; } = tickSeconds;
-    /// <summary>The game as the catalog has it now (null once deleted).</summary>
-    public GameView? Game => catalog.Find(GameId);
-    public bool InRoom(uint clientId) => rooms.GetRoom(RoomId)?.Clients.ContainsKey(clientId) == true;
-    /// <summary>The name the room shows for this connection (empty for an unnamed visitor).</summary>
-    public string NameOf(uint clientId) => rooms.GetRoom(RoomId)?.GetClient(clientId)?.Name ?? string.Empty;
-    /// <summary>The connection's user (null = anonymous). May change while playing (a login).</summary>
-    public UserAccount? UserOf(uint clientId) => sessions.Get(clientId)?.User;
+
+    public bool Connected(uint connectionId) => connections.ContainsKey(connectionId);
+    /// <summary>The name the player typed (empty once the connection is gone).</summary>
+    public string NameOf(uint connectionId) => connections.GetValueOrDefault(connectionId)?.Name ?? string.Empty;
+    /// <summary>The player behind a connection (empty once it is gone): the same on every device tab of one key.</summary>
+    public string PlayerOf(uint connectionId) => connections.GetValueOrDefault(connectionId)?.Player ?? string.Empty;
+    public IEnumerable<uint> ConnectionIds => connections.Keys;
 
     /// <summary>Reliable, ordered.</summary>
-    public void Send(uint clientId, byte[] data)
-        => messenger.Send(clientId, new GameDataEvent { GameId = GameId, Data = data });
+    public void Send(uint connectionId, byte[] data)
+    {
+        if (connections.TryGetValue(connectionId, out var connection))
+            connection.Send(Framed(DataKind, data));
+    }
 
-    /// <summary>Reliable, to every room member the filter accepts (serialized once).</summary>
+    /// <summary>Reliable, to every connection the filter accepts (framed once).</summary>
     public void SendWhere(byte[] data, Func<uint, bool> recipient)
-        => messenger.BroadcastWhere(new GameDataEvent { GameId = GameId, Data = data },
-            id => recipient(id) && InRoom(id));
+    {
+        ArraySegment<byte>? framed = null;
+        foreach (var (id, connection) in connections)
+            if (recipient(id))
+                connection.Send(framed ??= Framed(DataKind, data));
+    }
 
-    /// <summary>Latest-wins (may be replaced by the next frame before it goes), serialized once.</summary>
+    /// <summary>Latest-wins (may be replaced by the next frame before it goes), framed once.</summary>
     public void Frame(byte[] data, Func<uint, bool> recipient)
-        => messenger.BroadcastRoomSnapshot(RoomId, new GameFrameEvent { GameId = GameId, Data = data }, recipient);
+    {
+        ArraySegment<byte>? framed = null;
+        foreach (var (id, connection) in connections)
+            if (recipient(id))
+                connection.SendLatest(framed ??= Framed(FrameKind, data));
+    }
+
+    private static ArraySegment<byte> Framed(byte kind, byte[] data)
+    {
+        var bytes = new byte[data.Length + 1];
+        bytes[0] = kind;
+        data.CopyTo(bytes, 1);
+        return bytes;
+    }
 }

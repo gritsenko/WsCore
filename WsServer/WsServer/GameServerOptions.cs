@@ -270,6 +270,27 @@ public class GameServerOptions
     /// <summary>Voxel Mechs: the seed of spread, spawns and bots (0 = a random one per arena; tests fix it).</summary>
     public int MechsSeed { get; set; }
 
+    /// <summary>Voxel Mechs: a disconnected player's mech waits this long for the same player to come back.</summary>
+    public double MechsHoldSeconds { get; set; } = 10;
+
+    // ---- the live socket (/live/{slug}): games connecting straight to their server module ----
+
+    /// <summary>Live sockets open at once, all games together (more are refused with 503).</summary>
+    public int LiveMaxConnections { get; set; } = 500;
+
+    /// <summary>Live sockets open at once from one IP address (more are refused with 429).</summary>
+    public int LiveMaxConnectionsPerIp { get; set; } = 8;
+
+    /// <summary>A live socket that has not sent its handshake this long after the upgrade is closed.</summary>
+    public double LiveHandshakeTimeoutSeconds { get; set; } = 5;
+
+    /// <summary>
+    /// Addresses of the reverse proxies in front of the server (HAProxy) whose
+    /// <c>X-Forwarded-For</c> is trusted, so the per-IP limits see the client and not the
+    /// proxy. Empty = no forwarded headers are read.
+    /// </summary>
+    public string[] KnownProxies { get; set; } = [];
+
     /// <summary>A session without a heartbeat this long is closed (the client went quiet).</summary>
     public double GamePlaySessionTimeoutSeconds { get; set; } = 90;
 

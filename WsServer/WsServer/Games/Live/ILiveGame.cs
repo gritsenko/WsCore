@@ -1,10 +1,10 @@
 namespace WsServer.Games.Live;
 
 /// <summary>
-/// The server half of a portal game that runs a simulation (registered in DI as
-/// <see cref="ILiveGame"/>, picked by the game's slug). <see cref="LiveGames"/> opens one
-/// <see cref="ILiveSession"/> per game on its first input and closes it when the game is gone
-/// or its room has stayed empty. Tick thread only.
+/// The server half of a game that runs a simulation (registered in DI as
+/// <see cref="ILiveGame"/>, reached at <c>/live/{Slug}</c>). <see cref="LiveGames"/> opens one
+/// <see cref="ILiveSession"/> per slug on its first input and closes it when nobody has been
+/// connected for a while. Tick thread only.
 /// </summary>
 public interface ILiveGame
 {
@@ -14,12 +14,31 @@ public interface ILiveGame
 
 public interface ILiveSession : IDisposable
 {
-    /// <summary>Bytes from a page in the game's room (size and rate already checked).</summary>
-    void Input(uint clientId, ReadOnlySpan<byte> data);
+    /// <summary>Bytes from a connection of this game (size and rate already checked).</summary>
+    void Input(uint connectionId, ReadOnlySpan<byte> data);
 
-    /// <summary>A client that sent input is no longer in the game's room (left, disconnected).</summary>
-    void Left(uint clientId);
+    /// <summary>A connection that sent input is gone.</summary>
+    void Left(uint connectionId);
 
     /// <summary>Every server tick while the session is open.</summary>
     void Tick(float dt);
+}
+
+/// <summary>
+/// One game's socket as <see cref="LiveGames"/> sees it (a <see cref="LiveSocket"/>, or a
+/// recording fake in tests). Send / SendLatest / Terminate are thread-safe.
+/// </summary>
+public interface ILiveConnection
+{
+    uint Id { get; }
+    string Slug { get; }
+    /// <summary>The player behind it: a hash of the key the game keeps on its device (stable across reconnects).</summary>
+    string Player { get; }
+    /// <summary>The name the player typed in the game (cleaned, never empty).</summary>
+    string Name { get; }
+    /// <summary>Reliable, in order.</summary>
+    void Send(ArraySegment<byte> data);
+    /// <summary>Latest wins: replaced by the next one if not sent yet.</summary>
+    void SendLatest(ArraySegment<byte> data);
+    void Terminate();
 }

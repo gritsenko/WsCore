@@ -421,6 +421,35 @@ main,
   font-size: 13px;
 }
 
+.callsign {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+
+.callsign input {
+  width: 12em;
+  padding: 5px 8px;
+  color: inherit;
+  font: inherit;
+  background: rgb(255 226 180 / 8%);
+  border: 1px solid var(--panel-edge);
+  border-radius: 6px;
+}
+
+.training {
+  margin-top: 12px;
+  padding: 8px 16px;
+  color: inherit;
+  font: inherit;
+  background: rgb(255 226 180 / 10%);
+  border: 1px solid var(--panel-edge);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));

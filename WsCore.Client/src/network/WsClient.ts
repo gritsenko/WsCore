@@ -52,8 +52,6 @@ import type { CityTimedSnapshotEvent } from './protocol/CityTimedSnapshotEvent';
 import type { CityFrameEvent } from './protocol/CityFrameEvent';
 import type { CityProfileEvent } from './protocol/CityProfileEvent';
 import type { CityNoticeEvent } from './protocol/CityNoticeEvent';
-import type { GameFrameEvent } from './protocol/GameFrameEvent';
-import type { GameDataEvent } from './protocol/GameDataEvent';
 import { cityFrameFlag, cityTimedSnapshotsFlag, type CityState } from '../city/CityBridge';
 import {
   ChannelAdmin,
@@ -550,14 +548,6 @@ export default class WsClient<T extends IPlayer = IPlayer> extends WsConnection<
   /** A Voxel City garage / order action (CityAction). */
   sendCityAction(gameId: string, action: number, arg: number): void {
     this.sendCityActionRequest(gameId, action, arg);
-  }
-
-  override onGameFrameEvent(msg: GameFrameEvent): void {
-    if (msg.gameId && msg.data) this.emitter.emit('liveFrame', msg.gameId, msg.data);
-  }
-
-  override onGameDataEvent(msg: GameDataEvent): void {
-    if (msg.gameId && msg.data) this.emitter.emit('liveData', msg.gameId, msg.data);
   }
 
   override onCitySnapshotEvent(msg: CitySnapshotEvent): void {

@@ -1,169 +1,131 @@
-using Game.ServerLogic.Account.Events;
-using Game.ServerLogic.Account.Requests;
-using Game.ServerLogic.Games.Events;
-using Game.ServerLogic.Games.Requests;
-using Game.ServerLogic.Presence.Events;
-using Game.ServerLogic.Presence.Requests;
-using Game.ServerLogic.Rooms.Events;
-using Game.ServerLogic.Rooms.Requests;
-using WsServer.Games;
 using WsServer.Games.Live;
 using WsServer.Games.Mechs;
-using WsServer.Sessions;
 
 namespace WsServer.Tests;
 
-/// <summary>Voxel Mechs on the real server: who plays, who watches, bots, input, leaving, the board.</summary>
+/// <summary>Voxel Mechs on the real server's live channel: who plays, who watches, bots, input, drops, holds.</summary>
 public class MechsGameTests
 {
-    private static ServerHarness NewHarness() => new(o =>
+    private static ServerHarness NewHarness(double holdSeconds = 10) => new(o =>
     {
-        o.AdminLogins = ["boss"];
-        o.GamesOrigin = "https://play.example";
-        o.LeaderboardWriteCooldownSeconds = 0;
         o.MechsSeed = 5;
+        o.MechsHoldSeconds = holdSeconds;
     });
 
-    private static async Task<(RecordingConnection Conn, uint UserId)> Join(ServerHarness h, string name, string? login = null,
-        string? key = null)
+    private static async Task<FakeLiveConnection> Hello(ServerHarness h, string player, byte kind = 1, string name = "Ann")
     {
-        var conn = await h.Connect();
-        await h.Request(conn, new IdentifyRequest { UserKey = key ?? $"{name.ToLowerInvariant()}-key-0123456789abcdef", Name = name });
-        var userId = h.Events<PresenceSnapshotEvent>(conn).Single().YourUserId;
-        if (login != null)
-        {
-            await h.Request(conn, new ClaimAccountRequest { Login = login, Password = "correct horse" });
-            await TestSupport.WaitUntil(() => h.Events<AccountResultEvent>(conn).Any(e => e.Success));
-        }
-        return (conn, userId);
+        var conn = await h.Connect(MechsGame.Slug, player, name);
+        await h.Send(conn, MechWire.HelloMessage, kind);
+        return conn;
     }
 
-    private static Task<GameView> Publish(ServerHarness h, uint adminId) => h.Server.RunOnTickAsync(() =>
-    {
-        var catalog = h.Service<GameCatalog>();
-        var admin = h.Service<UserDirectory>().FindById(adminId)!;
-        var game = catalog.Create(admin, new GameFields(Title: "Voxel Mechs", Slug: MechsGame.Slug));
-        var (release, _) = catalog.ReserveRelease(admin, game.Id);
-        catalog.CommitRelease(admin, game.Id, release, new UnpackedBuild("index.html", 1, 1, []), null, null);
-        return catalog.SetPublic(admin, game.Id, true);
-    });
+    private static byte[][] Data(FakeLiveConnection conn, byte kind) => conn.Data.Where(d => d[0] == kind).ToArray();
 
-    private static async Task Hello(ServerHarness h, RecordingConnection conn, GameView game, byte kind = 1)
-    {
-        await h.Request(conn, new JoinRoomRequest(game.RoomId));
-        Assert.Contains(h.Events<JoinRoomResultEvent>(conn), e => e.RoomId == game.RoomId && e.Success);
-        await h.Request(conn, new GameInputRequest { GameId = game.Id, Data = [MechWire.HelloMessage, kind] });
-    }
-
-    private static byte[][] Data(ServerHarness h, RecordingConnection conn, byte kind)
-        => h.Events<GameDataEvent>(conn).Select(e => e.Data).Where(d => d[0] == kind).ToArray();
-
-    private static Task<T> OnArena<T>(ServerHarness h, GameView game, Func<MechArena, T> read) => h.Server.RunOnTickAsync(() =>
-        read(((MechsSession)h.Service<LiveGames>().SessionOf(game.Id)!).Arena));
+    private static Task<T> OnArena<T>(ServerHarness h, Func<MechsSession, T> read) => h.Server.RunOnTickAsync(() =>
+        read((MechsSession)h.Service<LiveGames>().SessionOf(MechsGame.Slug)!));
 
     [Fact]
     public async Task A_Player_Gets_A_Mech_Bots_Fill_The_Arena_And_Frames_Arrive()
     {
         await using var h = NewHarness();
-        var (_, adminId) = await Join(h, "Boss", "boss");
-        var game = await Publish(h, adminId);
-        var (ann, _) = await Join(h, "Ann");
-        await Hello(h, ann, game, kind: 2);
+        var ann = await Hello(h, "p-ann", kind: 2, name: "Ann");
 
-        var welcome = Data(h, ann, MechWire.WelcomeMessage).Single();
+        var welcome = Data(ann, MechWire.WelcomeMessage).Single();
         Assert.NotEqual(0, welcome[1]);
         Assert.Equal(MechWire.WatchNone, welcome[2]);
-        var (humans, bots, kind) = await OnArena(h, game, a => (a.Humans, a.Bots, a.Find(welcome[1])!.Kind));
-        Assert.Equal((1, MechArena.MaxMechs - 1, (byte)2), (humans, bots, kind));
-        Assert.NotEmpty(Data(h, ann, MechWire.RosterMessage));
-        var frame = await h.WaitFor<GameFrameEvent>(ann);
-        Assert.Equal(MechWire.FrameMessage, frame.Data[0]);
-        Assert.Equal(MechArena.MaxMechs, frame.Data[13]); // the mech count after the header
+        var (humans, bots, kind, name) = await OnArena(h, s =>
+            (s.Arena.Humans, s.Arena.Bots, s.Arena.Find(welcome[1])!.Kind, s.Arena.Find(welcome[1])!.Name));
+        Assert.Equal((1, MechArena.MaxMechs - 1, (byte)2, "Ann"), (humans, bots, kind, name));
+        Assert.NotEmpty(Data(ann, MechWire.RosterMessage));
+        await TestSupport.WaitUntil(() => ann.Frames.Count > 1);
+        var frame = ann.Frames.Last();
+        Assert.Equal(MechWire.FrameMessage, frame[0]);
+        Assert.Equal(MechArena.MaxMechs, frame[13]); // the mech count after the header
 
-        var (bob, _) = await Join(h, "Bob");
-        await Hello(h, bob, game);
-        Assert.Equal((2, MechArena.MaxMechs - 2), await OnArena(h, game, a => (a.Humans, a.Bots)));
+        await Hello(h, "p-bob", name: "Bob");
+        Assert.Equal((2, MechArena.MaxMechs - 2), await OnArena(h, s => (s.Arena.Humans, s.Arena.Bots)));
     }
 
     [Fact]
     public async Task Input_Steps_Walk_The_Mech_And_Are_Acknowledged()
     {
         await using var h = NewHarness();
-        var (_, adminId) = await Join(h, "Boss", "boss");
-        var game = await Publish(h, adminId);
-        var (ann, _) = await Join(h, "Ann");
-        await Hello(h, ann, game);
-        var id = Data(h, ann, MechWire.WelcomeMessage).Single()[1];
-        var (x0, z0) = await OnArena(h, game, a => (a.Find(id)!.X, a.Find(id)!.Z));
+        var ann = await Hello(h, "p-ann");
+        var id = Data(ann, MechWire.WelcomeMessage).Single()[1];
+        var (x0, _) = await OnArena(h, s => (s.Arena.Find(id)!.X, s.Arena.Find(id)!.Z));
 
         // Towards the centre, whichever spawn it got.
         var mx = (sbyte)(x0 > 0 ? -127 : 127);
         for (ushort seq = 1; seq <= 20; seq++)
-        {
-            await h.Request(ann, new GameInputRequest
-            {
-                GameId = game.Id,
-                Data = [MechWire.InputMessage, 1, (byte)seq, (byte)(seq >> 8), (byte)mx, 0, 0, 0, 0],
-            });
-        }
+            await h.Send(ann, MechWire.InputMessage, 1, (byte)seq, (byte)(seq >> 8), (byte)mx, 0, 0, 0, 0);
         await h.Settle();
-        var (x1, ack) = await OnArena(h, game, a => (a.Find(id)!.X, a.Find(id)!.Ack));
+        var (x1, ack) = await OnArena(h, s => (s.Arena.Find(id)!.X, s.Arena.Find(id)!.Ack));
         Assert.True(MathF.Abs(x1 - x0) > 0.5f, $"{x0} → {x1}");
         Assert.Equal(20, ack);
     }
 
     [Fact]
-    public async Task A_Second_Tab_Of_The_Same_User_Watches_Until_The_First_Leaves()
+    public async Task A_Second_Tab_Of_The_Same_Player_Watches_Then_Takes_The_Same_Mech_Over()
     {
         await using var h = NewHarness();
-        var (_, adminId) = await Join(h, "Boss", "boss");
-        var game = await Publish(h, adminId);
-        var (tab1, _) = await Join(h, "Ann");
-        var (tab2, _) = await Join(h, "Ann");
-        await Hello(h, tab1, game);
-        await Hello(h, tab2, game);
-        var watch = Data(h, tab2, MechWire.WelcomeMessage).Single();
+        var tab1 = await Hello(h, "p-ann");
+        var tab2 = await Hello(h, "p-ann");
+        var mechId = Data(tab1, MechWire.WelcomeMessage).Single()[1];
+        var watch = Data(tab2, MechWire.WelcomeMessage).Single();
         Assert.Equal((0, MechWire.WatchOtherTab), (watch[1], watch[2]));
-        await h.WaitFor<GameFrameEvent>(tab2); // watchers see the arena
+        await TestSupport.WaitUntil(() => !tab2.Frames.IsEmpty); // watchers see the arena
 
-        await h.Disconnect(tab1);
-        await h.Settle();
-        var welcomes = Data(h, tab2, MechWire.WelcomeMessage);
+        await h.Drop(tab1);
+        var welcomes = Data(tab2, MechWire.WelcomeMessage);
         Assert.Equal(2, welcomes.Length);
-        Assert.NotEqual(0, welcomes[1][1]);
-        Assert.Equal(1, await OnArena(h, game, a => a.Humans));
+        Assert.Equal(mechId, welcomes[1][1]); // the same mech, score and all
+        Assert.Equal((1, 0), await OnArena(h, s => (s.Arena.Humans, s.Held)));
+    }
+
+    [Fact]
+    public async Task A_Dropped_Player_Gets_The_Mech_Back_Within_The_Hold_With_Input_Numbered_Afresh()
+    {
+        await using var h = NewHarness();
+        var first = await Hello(h, "p-ann");
+        var mechId = Data(first, MechWire.WelcomeMessage).Single()[1];
+        for (ushort seq = 1; seq <= 5; seq++)
+            await h.Send(first, MechWire.InputMessage, 1, (byte)seq, 0, 0, 0, 0, 0, 0);
+        await OnArena(h, s => s.Arena.Find(mechId)!.Kills = 3);
+
+        await h.Drop(first);
+        Assert.Equal((1, 1), await OnArena(h, s => (s.Arena.Humans, s.Held))); // still there, waiting
+
+        var back = await Hello(h, "p-ann", name: "Ann2");
+        Assert.Equal(mechId, Data(back, MechWire.WelcomeMessage).Single()[1]);
+        await h.Send(back, MechWire.InputMessage, 1, 1, 0, 0, 0, 0, 0, 0); // a reloaded page starts at 1 again
+        await h.Settle();
+        var (kills, ack, name, held) = await OnArena(h, s =>
+            (s.Arena.Find(mechId)!.Kills, s.Arena.Find(mechId)!.Ack, s.Arena.Find(mechId)!.Name, s.Held));
+        Assert.Equal((3, (ushort)1, "Ann2", 0), (kills, ack, name, held));
+    }
+
+    [Fact]
+    public async Task A_Mech_Not_Claimed_Within_The_Hold_Goes_And_A_Bot_Takes_The_Place()
+    {
+        await using var h = NewHarness(holdSeconds: 0.1);
+        var ann = await Hello(h, "p-ann");
+        await Hello(h, "p-bob", name: "Bob");
+
+        await h.Drop(ann);
+        await TestSupport.WaitUntil(() => h.Server.RunOnTickAsync(() =>
+            ((MechsSession)h.Service<LiveGames>().SessionOf(MechsGame.Slug)!).Held == 0).Result);
+        // (its id may be reused by the new bot)
+        var (humans, count, held) = await OnArena(h, s =>
+            (s.Arena.Humans, s.Arena.Mechs.Count, s.Arena.Mechs.Any(m => m.ClientId == uint.MaxValue)));
+        Assert.Equal((1, MechArena.MaxMechs, false), (humans, count, held));
     }
 
     [Fact]
     public async Task The_Last_Player_Leaving_Takes_The_Bots_Along()
     {
-        await using var h = NewHarness();
-        var (_, adminId) = await Join(h, "Boss", "boss");
-        var game = await Publish(h, adminId);
-        var (ann, _) = await Join(h, "Ann");
-        await Hello(h, ann, game);
-        await h.Request(ann, new JoinRoomRequest("lobby"));
-        await h.Settle();
-        Assert.Equal(0, await OnArena(h, game, a => a.Mechs.Count));
-    }
-
-    [Fact]
-    public async Task Kills_Of_A_Match_Go_To_The_Board_Of_Identified_Players()
-    {
-        await using var h = NewHarness();
-        var (_, adminId) = await Join(h, "Boss", "boss");
-        var game = await Publish(h, adminId);
-        var (ann, _) = await Join(h, "Ann", "ann");
-        await Hello(h, ann, game);
-        var id = Data(h, ann, MechWire.WelcomeMessage).Single()[1];
-        await OnArena(h, game, a =>
-        {
-            a.Find(id)!.Kills = 4;
-            a.EndMatchNow();
-            return true;
-        });
-        await TestSupport.WaitUntil(() => Data(h, ann, MechWire.MatchEndMessage).Length > 0);
-        var board = h.Service<Leaderboards>().BoardsOf(game.Id).Single(b => b.Name == MechsSession.KillsBoard);
-        Assert.Equal("Уничтожений за матч", board.Title);
+        await using var h = NewHarness(holdSeconds: 0);
+        var ann = await Hello(h, "p-ann");
+        await h.Drop(ann);
+        Assert.Equal(0, await OnArena(h, s => s.Arena.Mechs.Count));
     }
 }

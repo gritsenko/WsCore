@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CityPlayback } from '../city/CityPlayback';
-import { liveBridgeSource } from '../portal/LiveBridge';
+import { jamEvent, jamGameReady, jamScore } from '../live/Jam';
+import { LiveSocket, playerKey } from '../live/LiveSocket';
 import type { MeshData } from '../voxel/Mesher';
 import { PixelView, unitsPerPixel } from '../voxel/PixelView';
 import { voxelGeometry, voxelMaterial } from '../voxel/VoxelMaterial';
@@ -43,6 +44,50 @@ const tickSeconds = 0.033;
 const sunDirection = new THREE.Vector3(-0.45, 0.8, -0.2).normalize();
 const shadowMapSize = 2048;
 const kindStorageKey = 'wscore.mechs.kind';
+const nameStorageKey = 'wscore.mechs.name';
+/** The board the platform keeps (the jam's or ours, through the Jam SDK). */
+const killsBoard = 'kills';
+/** No welcome this long after picking: the server is not there, offer the training. */
+const unreachableMs = 5000;
+
+/**
+ * The game server: `?server=` (tests), else the one the build was made for (`LIVE_SERVER`
+ * at build time), else this machine's dev server or production.
+ */
+function liveServerUrl(query: URLSearchParams): string {
+  const given = query.get('server');
+  if (given) return given;
+  if (__LIVE_SERVER__) return __LIVE_SERVER__;
+  return import.meta.env.DEV
+    ? `ws://${location.hostname || 'localhost'}:5000/live/voxel-mechs`
+    : 'wss://tox.gritsenko.biz/live/voxel-mechs';
+}
+
+function storage(): Storage | null {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function readName(): string {
+  try {
+    const stored = localStorage.getItem(nameStorageKey)?.trim();
+    if (stored) return stored.slice(0, 16);
+  } catch {
+    /* storage may be off */
+  }
+  return `Пилот-${1000 + Math.floor(Math.random() * 9000)}`;
+}
+
+function saveName(name: string): void {
+  try {
+    localStorage.setItem(nameStorageKey, name);
+  } catch {
+    /* storage may be off */
+  }
+}
 const css = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
 
 const weaponSpeed = (kind: number): number =>
@@ -159,9 +204,10 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
   const hud = new Hud();
   const input = new Input(canvas, document.querySelector('#ability')!);
   const query = new URLSearchParams(location.search);
-  const portal = query.get('_jam_o');
-  const hosted = portal !== null && parent !== window;
-  const solo = !hosted;
+  // `?solo`: the training walk with dummies, no server (also «Тренировка» when it is unreachable).
+  const solo = query.has('solo');
+  let socket: LiveSocket | null = null;
+  let joinedAt = -Infinity;
   renderPreviews(view.renderer, hud.previews);
 
   const playback = new CityPlayback();
@@ -174,7 +220,6 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
   let ownId = 0;
   let watching = Watching.None;
   let joined = false;
-  let helloAt = -Infinity;
   let welcomed = false;
   let lastFrameAt = -Infinity;
   let phase = Phase.Playing;
@@ -190,11 +235,26 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
   let shakePower = 0;
   let soloShot = 60000;
 
-  const send = (bytes: Uint8Array) => {
-    if (!hosted || !portal) return;
-    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-    parent.postMessage({ source: liveBridgeSource, input: buffer }, portal);
-  };
+  const send = (bytes: Uint8Array) => socket?.send(bytes);
+
+  /** The game's own socket to the server (made on the first pick: the callsign goes with it). */
+  function connect(name: string): void {
+    socket = new LiveSocket({
+      url: liveServerUrl(query),
+      key: playerKey(storage()),
+      name,
+      // Hello on every (re)connect: the server gives the mech back while it is held.
+      onOpen: () => send(writeHello(hud.selected)),
+      onFrame: bytes => {
+        const frame = readFrame(bytes);
+        if (frame) onFrame(frame, performance.now());
+      },
+      onData: bytes => {
+        const message = readData(bytes);
+        if (message) onData(message, performance.now());
+      },
+    });
+  }
 
   const shake = (now: number, pixels: number) => {
     shakeFrom = now;
@@ -332,10 +392,17 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
         roster.clear();
         for (const entry of message.mechs) roster.set(entry.id, entry);
         break;
-      case Down.MatchEnd:
+      case Down.MatchEnd: {
         resultsOpen = true;
         hud.showResults([...roster.values()], ownId, message.resultsSeconds);
+        // The platform's board (the roster with the final scores came just before).
+        const mine = roster.get(ownId);
+        if (mine && watching === Watching.None) {
+          jamEvent('match_end', { kills: mine.kills, deaths: mine.deaths });
+          if (mine.kills > 0) void jamScore(killsBoard, mine.kills);
+        }
         break;
+      }
       case Down.MatchStart:
         resultsOpen = false;
         hud.showResults(null, ownId);
@@ -422,22 +489,6 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
     setTimeout(() => number.remove(), 750);
   }
 
-  if (hosted) {
-    window.addEventListener('message', event => {
-      if (event.source !== parent || event.origin !== portal) return;
-      const data = event.data as { source?: string; frame?: unknown; data?: unknown };
-      if (data?.source !== liveBridgeSource) return;
-      const now = performance.now();
-      if (data.frame instanceof ArrayBuffer) {
-        const frame = readFrame(new Uint8Array(data.frame));
-        if (frame) onFrame(frame, now);
-      } else if (data.data instanceof ArrayBuffer) {
-        const message = readData(new Uint8Array(data.data));
-        if (message) onData(message, now);
-      }
-    });
-  }
-
   // ---- picking a mech -----------------------------------------------------------------------
 
   hud.select(readKind());
@@ -450,20 +501,32 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
     }
     if (!joined) {
       joined = true;
-      helloAt = performance.now();
-      send(writeHello(kind));
+      joinedAt = performance.now();
+      const name = hud.callsign || readName();
+      saveName(name);
+      hud.showCallsign(null);
       hud.showPicker(null);
+      connect(name);
     } else {
       send(writeChoose(kind));
     }
   };
-  if (hosted)
+  if (!solo) {
     hud.showPicker(
       'Выберите меха',
       'Все против всех · 5 минут · боты добавляются, пока людей мало'
     );
+    hud.showCallsign(readName());
+  }
+  hud.onTraining = () => {
+    socket?.close();
+    query.set('solo', '1');
+    location.replace(`${location.pathname}?${query}${location.hash}`);
+  };
+  // The picker is up (or the training walk): the platform's loading screen may go.
+  jamGameReady();
 
-  // ---- the solo test walk (outside the portal) ------------------------------------------------
+  // ---- the training walk (?solo: no server) ------------------------------------------------------
 
   const soloDummies = [
     { id: 2, kind: 0, color: 3, cx: -8, cz: -20, r: 5, speed: 0.9 },
@@ -617,7 +680,7 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
       acting,
       tickSeconds
     );
-    if (!hosted || ownId === 0 || !joined) return;
+    if (solo || ownId === 0 || !joined) return;
     sent.push({
       seq: step.seq,
       moveX: controls.moveX * 127,
@@ -649,12 +712,6 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
     if (solo && now - lastSolo >= 66) {
       lastSolo = now;
       soloFrame(now);
-    }
-
-    // Hello again while nothing comes (the page reconnected, the server restarted).
-    if (hosted && joined && now - lastFrameAt > 2500 && now - helloAt > 2000) {
-      helloAt = now;
-      send(writeHello(hud.selected));
     }
 
     const own = views.get(ownId);
@@ -862,8 +919,9 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
     if (resultsOpen) hud.showResults(entries, ownId, left);
     hud.showScores(controls.scores && !resultsOpen ? entries : null, ownId);
 
-    if (hosted) {
+    if (!solo) {
       const online = now - lastFrameAt < 2000;
+      const unreachable = joined && !welcomed && now - joinedAt > unreachableMs;
       let message = '';
       if (!joined) message = '';
       else if (!online) message = 'Подключаемся к арене…';
@@ -873,7 +931,13 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
       hud.setStatus(message);
       // While waiting to come back: the picker, to change the mech, with the countdown.
       const waiting = joined && welcomed && ownState !== null && !alive && phase === Phase.Playing;
-      if (waiting)
+      hud.showTraining(unreachable);
+      if (unreachable)
+        hud.showPicker(
+          'Сервер недоступен',
+          'Пробуем подключиться снова… Пока можно потренироваться'
+        );
+      else if (waiting)
         hud.showPicker(
           'Мех уничтожен',
           `Возвращение через ${Math.max(0, Math.ceil(ownState.respawnIn))} с · можно выбрать другого меха`
@@ -987,7 +1051,9 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
 
   requestAnimationFrame(draw);
   // Keep these referenced for tools that look for them (debugging in the console).
-  Object.assign(window, { mechsDebug: { views, roster, predictor, tracks, own: () => ownId } });
+  Object.assign(window, {
+    mechsDebug: { views, roster, predictor, tracks, own: () => ownId, live: () => socket },
+  });
 }
 
 /** Draws each mech, standing, into its card on the picker. */

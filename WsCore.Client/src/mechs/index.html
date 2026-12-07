@@ -36,7 +36,12 @@
       <section id="picker" class="picker" aria-label="Выбор меха" hidden>
         <h2 id="picker-title">Выберите меха</h2>
         <p id="picker-note"></p>
+        <label id="callsign-row" class="callsign" hidden>
+          Позывной
+          <input id="callsign" maxlength="16" autocomplete="nickname" spellcheck="false" />
+        </label>
         <div id="picker-cards" class="cards"></div>
+        <button id="training" class="training" type="button" hidden>Тренировка без сервера</button>
       </section>
       <section id="results" class="results" aria-label="Итоги матча" hidden>
         <h2>Матч окончен</h2>
