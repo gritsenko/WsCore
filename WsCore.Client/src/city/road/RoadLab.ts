@@ -300,7 +300,7 @@ export class RoadLab {
       at: new Date().toISOString(),
     };
     this.best = this.best === null ? run.seconds : Math.min(this.best, run.seconds);
-    let runs: RoadRun[] = [];
+    let runs: RoadRun[];
     try {
       runs = JSON.parse(localStorage.getItem(runsKey) ?? '[]') as RoadRun[];
       runs.push(run);
