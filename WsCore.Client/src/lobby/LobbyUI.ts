@@ -3,6 +3,7 @@ import portalStyles from '../portal/Portal.css?inline';
 import { linkify } from '../utils/Linkify';
 import ChatPicker from './ChatPicker';
 import { artById } from './AsciiArt';
+import { continuesGroup, type GroupedMessage } from './MessageGroups';
 
 const svg = (body: string, size = 20): string =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" ` +
@@ -24,6 +25,7 @@ const ICONS = {
     '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'
   ),
   plus: svg('<path d="M12 5v14M5 12h14"/>', 16),
+  arrowDown: svg('<path d="M12 5v14M6 13l6 6 6-6"/>', 20),
   game: svg(
     '<path d="M7 7h10a5 5 0 0 1 4.900 4l.900 4.500a2.500 2.500 0 0 1-4.400 2L16.500 15h-9l-1.900 2.500a2.500 2.500 0 0 1-4.400-2L2.100 11A5 5 0 0 1 7 7z"/>' +
       '<path d="M7.500 10v3M6 11.500h3M15.500 10.500h.010M17.500 12.500h.010"/>'
@@ -126,13 +128,17 @@ function metaKey(a: { login?: string | null; role?: string | null; canDelete?: b
 }
 
 /** "14:05" for today, "12 нояб., 14:05" for any other day (history spans days). */
-function formatMessageTime(sentAtMs: number): string {
-  const date = new Date(sentAtMs);
-  const time = date.toLocaleTimeString([], {
+function formatClockTime(sentAtMs: number): string {
+  return new Date(sentAtMs).toLocaleTimeString([], {
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
   });
+}
+
+function formatMessageTime(sentAtMs: number): string {
+  const date = new Date(sentAtMs);
+  const time = formatClockTime(sentAtMs);
   if (date.toDateString() === new Date().toDateString()) return time;
   return `${date.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
 }
@@ -307,7 +313,10 @@ export default class LobbyUI {
   private userCard: HTMLDivElement | null = null;
   /** Top row of the message list: "loading…" while older history exists, else its start. */
   private historyStatus: HTMLDivElement | null = null;
-  private newMessagesButton: HTMLButtonElement | null = null;
+  private jumpButton: HTMLButtonElement | null = null;
+  private jumpBadge: HTMLElement | null = null;
+  /** Others' messages that arrived while the user was reading further up. */
+  private unseenCount = 0;
   private hasMoreHistory = false;
   private loadingHistory = false;
   private rooms: Map<string, LobbyRoom> = new Map();
@@ -318,6 +327,8 @@ export default class LobbyUI {
   private pendingRoomId: string | null = null;
   /** Within this distance of the bottom the list follows new messages. */
   private static readonly STICK_TO_BOTTOM_PX = 80;
+  /** Up to this many screens away the jump button scrolls smoothly, farther at once. */
+  private static readonly SMOOTH_JUMP_SCREENS = 3;
   /** Scrolling this close to the top asks for the previous history page. */
   private static readonly LOAD_OLDER_PX = 300;
   private userFilter = '';
@@ -580,12 +591,19 @@ export default class LobbyUI {
     this.chatMessages.addEventListener('scroll', this.onMessagesScroll, { passive: true });
     messagesWrap.appendChild(this.chatMessages);
 
-    // Shown when a message arrives while the user is reading further up.
-    this.newMessagesButton = el('button', 'lobby-new-messages', 'Новые сообщения ↓');
-    this.newMessagesButton.type = 'button';
-    this.newMessagesButton.hidden = true;
-    this.newMessagesButton.onclick = () => this.scrollToBottom();
-    messagesWrap.appendChild(this.newMessagesButton);
+    // Back to the newest messages: shown while the user reads far enough up, or when
+    // a message arrives meanwhile; counts others' messages that came in since.
+    this.jumpButton = el('button', 'lobby-jump-latest');
+    this.jumpButton.type = 'button';
+    this.jumpButton.title = 'К последним сообщениям';
+    this.jumpButton.setAttribute('aria-label', 'К последним сообщениям');
+    this.jumpButton.innerHTML = ICONS.arrowDown;
+    this.jumpBadge = el('span', 'lobby-jump-latest-badge');
+    this.jumpBadge.hidden = true;
+    this.jumpButton.appendChild(this.jumpBadge);
+    this.jumpButton.hidden = true;
+    this.jumpButton.onclick = () => this.jumpToLatest();
+    messagesWrap.appendChild(this.jumpButton);
     chatArea.appendChild(messagesWrap);
 
     // The wrapper is what the picker pops up from.
@@ -1276,6 +1294,8 @@ export default class LobbyUI {
     messageElement.dataset.name = message.name;
     messageElement.dataset.sentAt = String(message.sentAtMs);
     messageElement.dataset.avatar = message.avatarUrl ?? '';
+    // Shown in the avatar's column on hover when the message continues a group.
+    messageElement.dataset.time = formatClockTime(message.sentAtMs);
 
     messageElement.appendChild(createAvatar(message.name, 'md', undefined, message.avatarUrl));
 
@@ -1478,6 +1498,7 @@ export default class LobbyUI {
   /** Drop a deleted message. */
   removeMessage(messageId: number): void {
     this.chatMessages?.querySelector(`.lobby-message[data-id="${messageId}"]`)?.remove();
+    this.regroupMessages();
     this.setHistoryState(this.hasMoreHistory, this.loadingHistory);
   }
 
@@ -1495,6 +1516,7 @@ export default class LobbyUI {
   setMessages(messages: readonly LobbyMessage[], hasMore: boolean): void {
     if (!this.chatMessages || !this.historyStatus) return;
     this.chatMessages.replaceChildren(this.historyStatus, this.buildMessages(messages));
+    this.regroupMessages();
     this.setHistoryState(hasMore, false);
     this.scrollToBottom();
     this.maybeLoadOlder();
@@ -1509,10 +1531,14 @@ export default class LobbyUI {
     if (!this.chatMessages || messages.length === 0) return;
     const follow = this.isNearBottom() || messages.some(m => m.own);
     this.chatMessages.appendChild(this.buildMessages(messages));
+    this.regroupMessages();
     // The first message of an empty room brings the history row with it.
     this.setHistoryState(this.hasMoreHistory, this.loadingHistory);
     if (follow) this.scrollToBottom();
-    else if (this.newMessagesButton) this.newMessagesButton.hidden = false;
+    else {
+      this.unseenCount += messages.filter(m => !m.own).length;
+      this.updateJumpButton(true);
+    }
   }
 
   /**
@@ -1526,11 +1552,40 @@ export default class LobbyUI {
     const topBefore = list.scrollTop;
 
     this.historyStatus.after(this.buildMessages(messages));
+    // Before measuring: the old top message may have joined the new page's last group.
+    this.regroupMessages();
     this.setHistoryState(hasMore, false);
 
-    // Everything below the insertion point moved down by the inserted height.
+    // Everything below the insertion point moved down by the inserted height (and the
+    // old top message by the header it may have lost — it is above the viewport too).
     list.scrollTop = topBefore + (list.scrollHeight - heightBefore);
     if (messages.length > 0) this.maybeLoadOlder();
+  }
+
+  /**
+   * Mark the messages that continue the group above them (same author, soon after —
+   * `continuesGroup`): CSS drops their avatar and header. Judged over the visible rows,
+   * so a search filter or a deleted message regroups what is left; a system notice
+   * breaks a group. One pass of class toggles, no layout reads.
+   */
+  private regroupMessages(): void {
+    if (!this.chatMessages) return;
+    let prev: GroupedMessage | null = null;
+    for (const node of Array.from(this.chatMessages.children)) {
+      const message = node as HTMLElement;
+      if (message.hidden || node === this.historyStatus) continue;
+      if (!message.dataset.id) {
+        prev = null; // a system notice
+        continue;
+      }
+      const current: GroupedMessage = {
+        userId: Number(message.dataset.userId),
+        name: message.dataset.name ?? '',
+        sentAtMs: Number(message.dataset.sentAt),
+      };
+      message.classList.toggle('lobby-message-continued', continuesGroup(prev, current));
+      prev = current;
+    }
   }
 
   /** Whether older history exists / a page of it is being loaded right now. */
@@ -1552,7 +1607,7 @@ export default class LobbyUI {
 
   private readonly onMessagesScroll = (): void => {
     this.closeLinkPopover(); // it would drift away from its link
-    if (this.isNearBottom() && this.newMessagesButton) this.newMessagesButton.hidden = true;
+    this.updateJumpButton(false);
     this.maybeLoadOlder();
   };
 
@@ -1572,7 +1627,44 @@ export default class LobbyUI {
 
   private scrollToBottom(): void {
     if (this.chatMessages) this.chatMessages.scrollTop = this.chatMessages.scrollHeight;
-    if (this.newMessagesButton) this.newMessagesButton.hidden = true;
+    this.unseenCount = 0;
+    this.updateJumpButton(false);
+  }
+
+  /**
+   * The jump button's click: glide down when the newest messages are a few screens
+   * away, jump at once from deep in the history (a long smooth scroll only wastes time).
+   */
+  private jumpToLatest(): void {
+    const list = this.chatMessages;
+    if (!list) return;
+    const distance = list.scrollHeight - list.scrollTop - list.clientHeight;
+    const smooth =
+      distance <= list.clientHeight * LobbyUI.SMOOTH_JUMP_SCREENS &&
+      !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    this.unseenCount = 0;
+    if (this.jumpButton) this.jumpButton.hidden = true;
+    list.scrollTo({ top: list.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+  }
+
+  /**
+   * Shown once the newest messages are more than half a screen below (or something new
+   * arrived — `force`), hidden back at the bottom, which also clears the counter.
+   */
+  private updateJumpButton(force: boolean): void {
+    const list = this.chatMessages;
+    const button = this.jumpButton;
+    if (!list || !button) return;
+    const distance = list.scrollHeight - list.scrollTop - list.clientHeight;
+    if (distance <= LobbyUI.STICK_TO_BOTTOM_PX) this.unseenCount = 0;
+    const show =
+      distance > LobbyUI.STICK_TO_BOTTOM_PX &&
+      (force || this.unseenCount > 0 || distance > list.clientHeight / 2);
+    if (button.hidden === show) button.hidden = !show;
+    if (this.jumpBadge) {
+      this.jumpBadge.hidden = this.unseenCount === 0;
+      this.jumpBadge.textContent = this.unseenCount > 99 ? '99+' : String(this.unseenCount);
+    }
   }
 
   /**
@@ -1601,6 +1693,7 @@ export default class LobbyUI {
       if (child === this.historyStatus) continue;
       (child as HTMLElement).hidden = !this.matchesMessageFilter(child);
     }
+    this.regroupMessages();
     this.scrollToBottom();
   }
 
@@ -1709,7 +1802,8 @@ export default class LobbyUI {
     this.chatMessages?.removeEventListener('scroll', this.onMessagesScroll);
     this.chatMessages = null;
     this.historyStatus = null;
-    this.newMessagesButton = null;
+    this.jumpButton = null;
+    this.jumpBadge = null;
     this.chatInput = null;
     this.sendButton = null;
     this.pickerButton = null;

@@ -505,13 +505,66 @@
   padding: 24px 0 12px;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  --message-gap: 22px;
+  --message-avatar: 44px;
+  --message-pad: 8px;
+  gap: var(--message-gap);
 }
 
 .lobby-message {
+  position: relative;
   display: flex;
   gap: 18px;
-  padding: 0 8px;
+  padding: 0 var(--message-pad);
+}
+
+/* A message continuing its author's group (LobbyUI.regroupMessages): no avatar, no
+   header — only the text, close under the previous one; its time shows in the avatar's
+   column on hover, the delete button stays at the right. */
+.lobby-message-continued {
+  margin-top: calc(3px - var(--message-gap));
+}
+
+/* Above the phone rule that sizes message avatars. */
+.lobby-messages .lobby-message-continued > :first-child {
+  height: 0;
+  visibility: hidden;
+}
+
+.lobby-message-continued::before {
+  content: attr(data-time);
+  position: absolute;
+  top: 4px;
+  left: var(--message-pad);
+  width: var(--message-avatar);
+  text-align: center;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-muted);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.lobby-message-continued:hover::before {
+  opacity: 1;
+}
+
+.lobby-message-continued .lobby-message-meta {
+  position: absolute;
+  top: 0;
+  right: var(--message-pad);
+}
+
+.lobby-message-continued .lobby-message-meta > :not(.lobby-message-delete) {
+  display: none;
+}
+
+.lobby-message-continued:has(.lobby-message-delete) .lobby-message-body {
+  padding-right: 28px;
+}
+
+.lobby-message-continued .lobby-message-text {
+  margin-top: 0;
 }
 
 .lobby-message-body {
@@ -918,25 +971,64 @@
   letter-spacing: 0.04em;
 }
 
-.lobby-new-messages {
+.lobby-jump-latest {
   position: absolute;
-  left: 50%;
+  right: 16px;
   bottom: 12px;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  animation: lobby-jump-in 0.15s ease-out;
+}
+
+.lobby-jump-latest:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.lobby-jump-latest:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Others' messages that came in while reading further up. */
+.lobby-jump-latest-badge {
+  position: absolute;
+  top: -7px;
+  left: 50%;
   transform: translateX(-50%);
-  padding: 7px 16px;
-  border: none;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  box-sizing: border-box;
   border-radius: 999px;
   background: var(--accent);
   color: var(--accent-ink);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
 }
 
-.lobby-new-messages:hover {
-  background: var(--accent-strong);
+@keyframes lobby-jump-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lobby-jump-latest {
+    animation: none;
+  }
 }
 
 /* ==================== Profiles: avatars, user card, profile dialog ==================== */
@@ -2022,12 +2114,13 @@
 
   .lobby-messages {
     padding: 14px 0 8px;
-    gap: 16px;
+    --message-gap: 16px;
+    --message-avatar: 36px;
+    --message-pad: 2px;
   }
 
   .lobby-message {
     gap: 12px;
-    padding: 0 2px;
   }
 
   .lobby-message .lobby-avatar-md {
