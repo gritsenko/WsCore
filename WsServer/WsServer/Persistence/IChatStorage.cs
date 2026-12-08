@@ -206,6 +206,15 @@ public sealed record StoredCityPlayer(string Player, int Money, byte Owned, byte
 {
     /// <summary>When it was last stored (unix ms; read back only).</summary>
     public long SeenMs { get; init; }
+
+    // The stadium (schema v14): weapons owned (bit mask), armour level, ammo in store, races.
+    public byte Weapons { get; init; } = 1;
+    public byte Armor { get; init; }
+    public int GunAmmo { get; init; }
+    public int Rockets { get; init; }
+    public int Mines { get; init; }
+    public int Races { get; init; }
+    public int RaceWins { get; init; }
 }
 
 /// <summary>The most recent messages of one room, oldest first.</summary>

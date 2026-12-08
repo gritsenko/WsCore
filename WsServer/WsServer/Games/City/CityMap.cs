@@ -33,6 +33,17 @@ public static class CityMap
         return best;
     }
 
+    /// <summary>Where a car stops to enter the stadium (in front of its gate).</summary>
+    public static (float MinX, float MaxX, float MinZ, float MaxZ) Stadium =>
+        (Map.Stadium.MinX, Map.Stadium.MaxX, Map.Stadium.MinZ, Map.Stadium.MaxZ);
+
+    /// <summary>Where a car back from a race comes out, and which way it faces.</summary>
+    public static (float X, float Z, float Heading) StadiumExit =>
+        (Map.StadiumExit.X, Map.StadiumExit.Z, Map.StadiumExit.Heading);
+
+    public static bool InStadiumZone(float x, float z) =>
+        x >= Map.Stadium.MinX && x <= Map.Stadium.MaxX && z >= Map.Stadium.MinZ && z <= Map.Stadium.MaxZ;
+
     public static bool InGarageZone(float x, float z) =>
         x >= Map.Garage.MinX && x <= Map.Garage.MaxX && z >= Map.Garage.MinZ && z <= Map.Garage.MaxZ;
 
@@ -78,6 +89,8 @@ public static class CityMap
         float Sidewalk,
         Zone Garage,
         Bays Bays,
+        Zone Stadium,
+        Exit StadiumExit,
         Box[] Buildings,
         Box[]? Props)
     {
@@ -88,4 +101,5 @@ public static class CityMap
     private sealed record Box(float X, float Z, float Width, float Depth);
     private sealed record Zone(float MinX, float MaxX, float MinZ, float MaxZ);
     private sealed record Bays(float X, float Z, float Step, int PerRow);
+    private sealed record Exit(float X, float Z, float Heading);
 }

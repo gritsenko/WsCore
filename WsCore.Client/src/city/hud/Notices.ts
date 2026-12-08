@@ -1,6 +1,10 @@
 import { CargoKind, CityNoticeKind, cityTipFlag, type CityNotice } from '../net/Wire';
 import { carSpec } from '../Driving';
+import { raceRules } from '../race/Track';
 import { money } from './Format';
+
+const weaponName = (weapon: number) => raceRules.weapons[weapon]?.name ?? 'оружие';
+const bonusText = ['Боезапас пополнен', `Ремонт +${raceRules.bonus.repair}`, 'Нитро!', 'Щит!'];
 
 export type ToastTone = 'good' | 'bad' | 'plain';
 
@@ -32,7 +36,18 @@ export function noticeIcon(kind: CityNoticeKind): string {
     case CityNoticeKind.FreeRepair:
       return 'wrench';
     case CityNoticeKind.OrderTaken:
+    case CityNoticeKind.RacePrize:
+    case CityNoticeKind.NotAtStadium:
       return 'flag';
+    case CityNoticeKind.WeaponBought:
+    case CityNoticeKind.ArmorBought:
+    case CityNoticeKind.AmmoBought:
+      return 'coins';
+    case CityNoticeKind.RaceKill:
+    case CityNoticeKind.RaceDestroyed:
+      return 'flame';
+    case CityNoticeKind.RaceBonus:
+      return 'wrench';
     default:
       return 'taxi';
   }
@@ -96,6 +111,29 @@ export function toastFor(notice: CityNotice, context: NoticeContext = {}): Toast
             : 'Страховка: такси починено бесплатно',
         tone: 'good',
       };
+    case CityNoticeKind.RacePrize:
+      return { text: `${arg + 1}-е место · +${money(amount)}`, tone: arg === 0 ? 'good' : 'plain' };
+    case CityNoticeKind.RaceKill:
+      return { text: `Соперник уничтожен · +${money(amount)} после финиша`, tone: 'good' };
+    case CityNoticeKind.RaceDestroyed:
+      return { text: 'Машина уничтожена — вернётся на трассу', tone: 'bad' };
+    case CityNoticeKind.RaceBonus:
+      return { text: bonusText[arg] ?? 'Бонус', tone: 'good' };
+    case CityNoticeKind.WeaponBought:
+      return { text: `Куплено: ${weaponName(arg)} · −${money(amount)}`, tone: 'good' };
+    case CityNoticeKind.ArmorBought:
+      return { text: `Броня ${arg}-го уровня · −${money(amount)}`, tone: 'good' };
+    case CityNoticeKind.AmmoBought:
+      return { text: `${weaponName(arg)}: боезапас · −${money(amount)}`, tone: 'good' };
+    case CityNoticeKind.NotAtStadium:
+      return { text: 'Остановитесь у ворот стадиона', tone: 'plain' };
+    case CityNoticeKind.RaceHasOrder:
+      return {
+        text: arg === CargoKind.Parcel ? 'Сначала доставьте посылку' : 'Сначала довезите пассажира',
+        tone: 'plain',
+      };
+    case CityNoticeKind.AmmoFull:
+      return { text: `${weaponName(arg)}: склад полон`, tone: 'plain' };
     default:
       return null;
   }

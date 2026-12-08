@@ -5,8 +5,10 @@ import {
   CityNoticeKind,
   Down,
   DriveKey,
+  raceFrameMessage,
   readData,
   readFrame,
+  readRaceFrame,
   Watching,
   writeAction,
   writeHello,
@@ -53,8 +55,12 @@ import type { MeshData } from '../voxel/Mesher';
 import { markerColors, MarkerIcon } from './world/MarkerModel';
 import { carPaint } from './world/Paint';
 import { bay, buildCity, cityMap, garageZone, type CityMeshes } from './world/CityWorld';
+import { RaceMode } from './race/RaceMode';
+import { RaceUi } from './race/RaceUi';
+import { stadiumZone } from './race/Track';
 import '@fontsource/tiny5/400.css';
 import './city.css';
+import './race/race.css';
 
 const keyboard = new Map([
   ['KeyW', DriveKey.Forward],
@@ -66,6 +72,10 @@ const keyboard = new Map([
   ['KeyD', DriveKey.Right],
   ['ArrowRight', DriveKey.Right],
   ['Space', DriveKey.Handbrake],
+  // At the stadium: the gun, a rocket, a mine (the city ignores them).
+  ['KeyJ', DriveKey.Gun],
+  ['KeyK', DriveKey.Rocket],
+  ['KeyL', DriveKey.Mine],
 ]);
 /** The picture's short side in low-resolution pixels (fewer = closer, bigger pixels). */
 const viewPixels = 280;
@@ -138,6 +148,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
   const main = document.querySelector<HTMLElement>('main')!;
   const viewport = document.querySelector<HTMLElement>('#viewport')!;
   const tags = document.querySelector<HTMLElement>('#tags')!;
+  const raceTags = document.querySelector<HTMLElement>('#race-tags')!;
   const speed = document.querySelector<HTMLOutputElement>('#speed')!;
   const view = new PixelView(viewport, viewPixels, cameraAngle());
   const canvas = view.renderer.domElement;
@@ -194,6 +205,16 @@ function start(status: HTMLElement, world: CityMeshes): void {
   const smoke = new Smoke(scene);
 
   const skids = new SkidMarks(scene, world.groundTop);
+  // The stadium's races: a scene of their own in the same view.
+  const race = new RaceMode({
+    view,
+    material,
+    occluderMaterial,
+    ownXray,
+    otherXray,
+    carGeometry,
+    tags: raceTags,
+  });
 
   const held = new Set<string>();
   const touch = new TouchDrive();
@@ -248,6 +269,8 @@ function start(status: HTMLElement, world: CityMeshes): void {
     if (notice.kind === CityNoticeKind.Delivered || notice.kind === CityNoticeKind.DeliveredLate)
       jamEvent('delivered', { kind: notice.arg & ~cityTipFlag, paid: notice.amount });
     else if (notice.kind === CityNoticeKind.Bought) jamEvent('car_bought', { car: notice.arg });
+    else if (notice.kind === CityNoticeKind.RacePrize)
+      jamEvent('race_finished', { place: notice.arg + 1, prize: notice.amount });
     hud.notice(notice, { tipped: (notice.arg & cityTipFlag) !== 0 });
     // A crash the prediction did not see (something only the server knew of) shakes now.
     if (
@@ -284,6 +307,10 @@ function start(status: HTMLElement, world: CityMeshes): void {
     },
     (x, z) => placeName(x, z, cityMap)
   );
+  const raceUi = new RaceUi(main, {
+    act: (action, arg) => send(writeAction(action, arg)),
+    focusGame: () => canvas.focus(),
+  });
   const minimap = new Minimap(document.querySelector<HTMLCanvasElement>('#minimap')!, {
     ...cityMap,
     garage: garageZone,
@@ -426,6 +453,11 @@ function start(status: HTMLElement, world: CityMeshes): void {
       // Hello on every (re)connect: the server gives the car back while it is held.
       onOpen: () => send(writeHello()),
       onFrame: bytes => {
+        if (bytes[0] === raceFrameMessage) {
+          const frame = readRaceFrame(bytes);
+          if (frame) race.onFrame(frame);
+          return;
+        }
         const state = readFrame(bytes, ownCar);
         if (state) onState(state);
       },
@@ -435,10 +467,17 @@ function start(status: HTMLElement, world: CityMeshes): void {
         if (message.kind === Down.Welcome) {
           welcomed = true;
           ownCar = message.welcome.carId;
+          race.ownId = ownCar;
           watching = message.welcome.watching;
           entry.hidden = true;
         } else if (message.kind === Down.Profile) onProfile(message.profile);
         else if (message.kind === Down.Notice) onNotice(message.notice);
+        else if (message.kind === Down.RaceState) {
+          race.onState(message.race);
+          // Back from the stadium: the city's frames start again.
+          if (!race.active) lastSnapshot = -Infinity;
+        } else if (message.kind === Down.RaceSelf) race.onSelf(message.self);
+        else if (message.kind === Down.RaceResults) race.onResults(message.results);
       },
     });
   }
@@ -515,14 +554,31 @@ function start(status: HTMLElement, world: CityMeshes): void {
     z: (garageZone.minZ + garageZone.maxZ) / 2,
   };
 
+  function updateRaceUi(now: number, atGate: boolean, carrying: boolean): void {
+    raceUi.update({
+      now,
+      profile,
+      atGate,
+      carrying,
+      state: race.active ? race.state : null,
+      phaseLeft: race.phaseLeft(now),
+      sinceStart: race.sinceStart(now),
+      self: race.self,
+      selfAge: race.selfAge(now),
+      results: race.results,
+      ownId: ownCar,
+      finished: race.finished,
+    });
+  }
+
   function draw(now: number): void {
     const seconds = Math.min(0.1, Math.max(0, (now - previousFrame) / 1000));
     previousFrame = now;
     frames++;
     let keys = 0;
     for (const code of held) keys |= keyboard.get(code) ?? 0;
-    const ownPose = cars.get(localId)?.pose;
-    if (!hud.garageOpen) {
+    const ownPose = race.active ? race.ownPose : cars.get(localId)?.pose;
+    if (!hud.garageOpen && !raceUi.covering) {
       // The touch stick shows a way on the screen: the car's keys follow from where it points.
       const rl = Math.hypot(view.right.x, view.right.z) || 1;
       const bl = Math.hypot(view.back.x, view.back.z) || 1;
@@ -535,9 +591,19 @@ function start(status: HTMLElement, world: CityMeshes): void {
     // A change goes at once (at most one message per 25 ms — the socket allows 60 a second),
     // and the keys are repeated every 100 ms: the server forgets them after 0.4 s of silence.
     if (ownCar !== 0 && socket?.open && now - lastSent >= (keys !== previousKeys ? 25 : 100)) {
-      send(writeKeys(keys));
+      send(writeKeys(keys, race.racing));
       lastSent = now;
       previousKeys = keys;
+    }
+
+    if (race.active) {
+      // At the stadium: its scene, its panels; the city waits.
+      race.draw(now, seconds, keys);
+      speed.value = String(Math.round(race.ownSpeed() * 3.6));
+      updateRaceUi(now, false, false);
+      if (raceUi.covering) touch.release();
+      requestAnimationFrame(draw);
+      return;
     }
 
     if (solo && now - lastSolo >= 66) {
@@ -697,8 +763,14 @@ function start(status: HTMLElement, world: CityMeshes): void {
       damage,
       atGarage,
     });
+    const atGate =
+      driving &&
+      networked &&
+      inZone(own.pose.x, own.pose.z, stadiumZone) &&
+      velocity(own.pose) < garageSpeed;
+    updateRaceUi(now, atGate, (profile?.orderId ?? 0) !== 0);
     // On phones the sheet covers the controls: let go of whatever was held on them.
-    if (hud.garageOpen && !garageWasOpen) touch.release();
+    if ((hud.garageOpen && !garageWasOpen) || raceUi.covering) touch.release();
     garageWasOpen = hud.garageOpen;
 
     // The arrow: to the destination while carrying, to the garage with a wreck, else to the
@@ -747,6 +819,20 @@ function start(status: HTMLElement, world: CityMeshes): void {
     requestAnimationFrame(draw);
   }
   requestAnimationFrame(draw);
+  // Keep these referenced for tools that look for them (debugging in the console, browser checks).
+  Object.assign(window, {
+    cityDebug: {
+      own: () => cars.get(localId)?.pose ?? null,
+      race: () => ({
+        state: race.state,
+        self: race.self,
+        results: race.results,
+        pose: race.ownPose,
+      }),
+      raceMode: race,
+      live: () => socket,
+    },
+  });
 }
 
 // The HUD's pixel art and its unit: whole device pixels, re-measured when the window changes.

@@ -658,7 +658,8 @@ dd {
 
 /* ---- name tags, order markers, the arrow ---- */
 
-#tags {
+#tags,
+#race-tags {
   position: absolute;
   inset: 0;
   overflow: hidden;

@@ -48,6 +48,11 @@ export class SoloMock {
     streak: 3,
     deliveries: 12,
     cooldownUntilMs: 0,
+    weapons: 1,
+    armor: 0,
+    ammo: [0, 0, 0],
+    races: 0,
+    raceWins: 0,
   };
 
   private readonly orders: CityOrder[] = [

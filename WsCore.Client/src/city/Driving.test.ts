@@ -151,17 +151,17 @@ describe('city driving', () => {
             ? DriveKey.Forward
             : i < 75
               ? DriveKey.Forward | DriveKey.Right
-              : i < 105
+              : i < 85
                 ? DriveKey.Forward | DriveKey.Right | DriveKey.Handbrake
                 : DriveKey.Forward | DriveKey.Left;
         stepCar(car, keys, simStep, open);
       }
-      // In the middle of a drift: sliding left at 14.5 while going 12.3 ahead.
-      expect(car.x).toBeCloseTo(73.2867, 1);
-      expect(car.z).toBeCloseTo(29.7701, 1);
-      expect(car.heading).toBeCloseTo(-2.70099, 2);
-      expect(car.speed).toBeCloseTo(12.3313, 1);
-      expect(car.slip).toBeCloseTo(-14.4979, 1);
+      // A flick of the handbrake, then counter-steered: still sliding right at 2.9 at 30.7 ahead.
+      expect(car.x).toBeCloseTo(72.0796, 1);
+      expect(car.z).toBeCloseTo(32.4596, 1);
+      expect(car.heading).toBeCloseTo(1.8414, 2);
+      expect(car.speed).toBeCloseTo(30.7346, 1);
+      expect(car.slip).toBeCloseTo(2.92108, 1);
     });
 
     const atSpeed = (speed: number) => {
@@ -194,6 +194,20 @@ describe('city driving', () => {
       for (let i = 0; i < 15; i++)
         stepCar(car, DriveKey.Forward | DriveKey.Right | DriveKey.Handbrake, simStep, open);
       expect(car.slip).toBeLessThan(-carRules.grip.breakaway);
+    });
+
+    it('stops as hard with the handbrake as with the brake; a handbrake turn does not slide on', () => {
+      const stop = (keys: number) => {
+        const car: CarState = { x: 0, z: 0, heading: 0, speed: 31 };
+        for (let i = 0; i < 400 && velocity(car) > 0.5; i++) stepCar(car, keys, simStep, open);
+        return { distance: Math.hypot(car.x, car.z), turned: Math.abs(car.heading) };
+      };
+      const brake = stop(DriveKey.Reverse).distance;
+      const handbrake = stop(DriveKey.Handbrake).distance;
+      expect(handbrake).toBeLessThan(brake * 1.15);
+      const swing = stop(DriveKey.Handbrake | DriveKey.Right);
+      expect(swing.distance).toBeLessThan(handbrake);
+      expect(swing.turned).toBeGreaterThan(1.2);
     });
 
     it('shares the handbrake and coasting between the cars', () => {

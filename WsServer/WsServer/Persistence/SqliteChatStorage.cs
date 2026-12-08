@@ -175,7 +175,9 @@ public sealed class SqliteChatStorage : IChatStorage
     //       channel's default: on in the home room, off elsewhere).
     //  13 — Voxel City on the live channel: city_live_players (progress by the hash of the
     //       game's player key; city_players — by tox user — is no longer read).
-    private const int SchemaVersion = 13;
+    //  14 — Voxel City's stadium: city_live_players.weapons / armor / gun_ammo / rockets /
+    //       mines / races / race_wins.
+    private const int SchemaVersion = 14;
 
     private void MigrateUsers()
     {
@@ -416,6 +418,16 @@ public sealed class SqliteChatStorage : IChatStorage
                     seen_ms    INTEGER NOT NULL DEFAULT 0
                 ) WITHOUT ROWID;
                 """);
+        }
+        if (version < 14)
+        {
+            foreach (var (column, definition) in (ReadOnlySpan<(string, string)>)[
+                ("weapons", "INTEGER NOT NULL DEFAULT 1"), ("armor", "INTEGER NOT NULL DEFAULT 0"),
+                ("gun_ammo", "INTEGER NOT NULL DEFAULT 0"), ("rockets", "INTEGER NOT NULL DEFAULT 0"),
+                ("mines", "INTEGER NOT NULL DEFAULT 0"), ("races", "INTEGER NOT NULL DEFAULT 0"),
+                ("race_wins", "INTEGER NOT NULL DEFAULT 0")])
+                if (!HasColumn("city_live_players", column))
+                    Execute($"ALTER TABLE city_live_players ADD COLUMN {column} {definition};");
         }
         Execute($"PRAGMA user_version = {SchemaVersion};");
         tx.Commit();
@@ -669,11 +681,19 @@ public sealed class SqliteChatStorage : IChatStorage
         }
 
         var cityPlayers = Select(
-            "SELECT player, money, owned, selected, damage0, damage1, damage2, deliveries, earned, seen_ms FROM city_live_players;",
+            "SELECT player, money, owned, selected, damage0, damage1, damage2, deliveries, earned, seen_ms, " +
+            "weapons, armor, gun_ammo, rockets, mines, races, race_wins FROM city_live_players;",
             r => new StoredCityPlayer(r.GetString(0), (int)r.GetInt64(1), (byte)r.GetInt64(2), (byte)r.GetInt64(3),
                 (byte)r.GetInt64(4), (byte)r.GetInt64(5), (byte)r.GetInt64(6), (int)r.GetInt64(7), r.GetInt64(8))
             {
                 SeenMs = r.GetInt64(9),
+                Weapons = (byte)r.GetInt64(10),
+                Armor = (byte)r.GetInt64(11),
+                GunAmmo = (int)r.GetInt64(12),
+                Rockets = (int)r.GetInt64(13),
+                Mines = (int)r.GetInt64(14),
+                Races = (int)r.GetInt64(15),
+                RaceWins = (int)r.GetInt64(16),
             });
 
         _worker = new Thread(Run) { IsBackground = true, Name = "chat-storage" };
@@ -1082,12 +1102,15 @@ public sealed class SqliteChatStorage : IChatStorage
                     case SaveCityPlayerOp(var cp):
                         Exec("""
                             INSERT OR REPLACE INTO city_live_players(player, money, owned, selected, damage0, damage1,
-                                damage2, deliveries, earned, seen_ms)
-                            VALUES ($p, $m, $o, $s, $d0, $d1, $d2, $n, $e, $t);
+                                damage2, deliveries, earned, seen_ms, weapons, armor, gun_ammo, rockets, mines, races,
+                                race_wins)
+                            VALUES ($p, $m, $o, $s, $d0, $d1, $d2, $n, $e, $t, $w, $a, $g, $r, $mi, $rc, $rw);
                             """, ("$p", cp.Player), ("$m", (long)cp.Money), ("$o", (long)cp.Owned),
                             ("$s", (long)cp.Selected), ("$d0", (long)cp.Damage0), ("$d1", (long)cp.Damage1),
                             ("$d2", (long)cp.Damage2), ("$n", (long)cp.Deliveries), ("$e", cp.Earned),
-                            ("$t", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+                            ("$t", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), ("$w", (long)cp.Weapons),
+                            ("$a", (long)cp.Armor), ("$g", (long)cp.GunAmmo), ("$r", (long)cp.Rockets),
+                            ("$mi", (long)cp.Mines), ("$rc", (long)cp.Races), ("$rw", (long)cp.RaceWins));
                         break;
                     case SaveGameOp(var g):
                         _upsertGame.Parameters[0].Value = g.Id;

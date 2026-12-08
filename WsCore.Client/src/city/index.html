@@ -9,6 +9,7 @@
     <main>
       <div id="viewport" aria-label="Игровое поле"></div>
       <div id="tags" aria-hidden="true"></div>
+      <div id="race-tags" aria-hidden="true"></div>
       <section id="order" class="panel order" aria-label="Заказ">
         <div class="tab"><span>Такси</span></div>
         <header class="order-head">
@@ -86,12 +87,27 @@
         <button id="entry-solo" class="button" type="button" hidden>Прокатиться без сервера</button>
       </div>
       <p class="keyboard plate">
-        WASD / стрелки — езда · пробел — ручник: <b>дрифт</b> · гараж — встаньте на площадку
+        WASD / стрелки — езда · пробел — ручник: <b>дрифт</b> · гараж — встаньте на площадку ·
+        стадион — у ворот
+      </p>
+      <p class="keyboard race-keyboard plate">
+        WASD — езда · пробел — ручник · <b>J</b> — пулемёт · <b>K</b> — ракета · <b>L</b> — мина
       </p>
       <div id="move-zone" class="move-zone" aria-hidden="true">
         <div id="move-stick" class="stick"><i></i></div>
       </div>
       <div class="pedals" aria-label="Управление машиной">
+        <div class="weapons">
+          <div data-drive="128" class="pedal pedal-weapon" role="button" aria-label="Мина">
+            <span>Мина</span>
+          </div>
+          <div data-drive="64" class="pedal pedal-weapon" role="button" aria-label="Ракета">
+            <span>Ракета</span>
+          </div>
+          <div data-drive="32" class="pedal pedal-weapon pedal-gun" role="button" aria-label="Пулемёт">
+            <span>Огонь</span>
+          </div>
+        </div>
         <div data-drive="2" class="pedal pedal-back" role="button" aria-label="Тормоз / назад">
           <i class="bicon" data-bicon="down"></i>
           <span>Назад</span>

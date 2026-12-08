@@ -64,7 +64,7 @@ export function buildingModel(building: Building, index: number): VoxelModel {
   const D = Math.round(building.depth / voxelSize);
   const H = Math.round(building.height / voxelSize);
   // Room over the roof for what stands on it: masts, chimneys, the depot's sign.
-  const above = { mega: 28, stack: 18, garage: 20 }[building.kind] ?? 46;
+  const above = { mega: 28, stack: 18, garage: 20, stadium: 36 }[building.kind] ?? 46;
   const model = new VoxelModel(W + m * 2, H + above, D + m * 2);
   const random = (a: number, b: number, c: number) => hash3(a, b, c, index * 31 + 7);
   const boxes: Box[] = [];
@@ -83,6 +83,10 @@ export function buildingModel(building: Building, index: number): VoxelModel {
   }
   const [base] = boxes;
   const top = boxes[boxes.length - 1];
+  if (building.kind === 'stadium') {
+    stadium(model, base, random);
+    return model;
+  }
 
   switch (building.kind) {
     case 'mega':
@@ -329,6 +333,180 @@ function depot(model: VoxelModel, box: Box): void {
   letters(model, 'ТАКСИ', left + scale, bottom + 2, z + 1, 'z', M.SignBlack, scale);
 }
 
+/**
+ * The stadium: a low bowl with rounded corners — a ribbed outer wall with arches at the
+ * bottom and a warm light strip under the rim, tiers of seats with the crowd stepping
+ * down to a little race oval in the middle, a floodlight mast over each corner and the
+ * gate with its neon sign in the middle of the south face (towards the street).
+ */
+function stadium(
+  model: VoxelModel,
+  box: Box,
+  random: (a: number, b: number, c: number) => number
+): void {
+  const { x0, x1, z0, z1 } = box;
+  const H = box.y1 + 1;
+  const corner = 16;
+  const wall = 3;
+  const tiers = 8;
+  const tierDepth = 4;
+  const tierRise = 3;
+  const fieldAt = wall + tiers * tierDepth;
+  const fieldTop = 2;
+  const cx = (x0 + x1) / 2;
+  const cz = (z0 + z1) / 2;
+  const gate = Math.round(cx);
+  const gateHalf = 12;
+  const gateHeight = 16;
+  /** How far a column is in from the rounded outline (< 0 = outside). */
+  const inward = (x: number, z: number): number => {
+    const qx = Math.max(x0 + corner - x, x - (x1 - corner), 0);
+    const qz = Math.max(z0 + corner - z, z - (z1 - corner), 0);
+    if (qx > 0 && qz > 0) return Math.floor(corner - Math.hypot(qx, qz));
+    return Math.min(x - x0, x1 - x, z - z0, z1 - z);
+  };
+  const seats = [M.SeatRed, M.SeatBlue, M.SeatYellow];
+  const crowd = [M.CrowdRed, M.CrowdBlue, M.CrowdYellow, M.CrowdGreen, M.CrowdWhite, M.CrowdViolet];
+  const fx = (x1 - x0) / 2 - fieldAt;
+  const fz = (z1 - z0) / 2 - fieldAt;
+
+  for (let z = z0; z <= z1; z++) {
+    for (let x = x0; x <= x1; x++) {
+      const r = inward(x, z);
+      if (r < 0) continue;
+      if (r < wall) {
+        // The outer wall: warm plaster over a dark plinth, its top a parapet.
+        model.box(x, 0, z, x, H - 1, z, y =>
+          y === H - 1
+            ? M.Parapet
+            : y < 2
+              ? M.ConcreteDark
+              : random(x, y >> 2, z) < 0.06
+                ? M.PlasterDark
+                : M.Plaster
+        );
+        continue;
+      }
+      if (r < fieldAt) {
+        // A tier: its tread is seats, the front edge a concrete step; aisles every 30°.
+        const t = Math.floor((r - wall) / tierDepth);
+        const top = H - 4 - t * tierRise;
+        const angle = Math.atan2(z - cz, x - cx) + Math.PI;
+        const sector = (angle / (Math.PI * 2)) * 12;
+        const aisle = sector % 1 < 0.06;
+        const front = (r - wall) % tierDepth === tierDepth - 1;
+        model.box(x, 0, z, x, top - 1, z, M.ConcreteDark);
+        model.set(
+          x,
+          top,
+          z,
+          aisle || front ? M.Concrete : seats[Math.floor(sector) % seats.length]
+        );
+        // The crowd: a body and a head on most seats.
+        if (!aisle && (r - wall) % tierDepth === 1 && random(x, t, z) < 0.6) {
+          model.set(x, top + 1, z, crowd[Math.floor(random(z, x, 5) * crowd.length)]);
+          model.set(x, top + 2, z, random(x, z, 6) < 0.75 ? M.Skin : M.SkinDark);
+        }
+        // LED boards round the pitch on the last tier's face.
+        if (t === tiers - 1 && r === fieldAt - 1) {
+          for (let y = fieldTop + 1; y < top - 1; y++) model.set(x, y, z, M.SignBlack);
+          model.set(x, fieldTop + 2, z, Math.floor(sector) % 2 ? M.NeonCyan : M.NeonPink);
+        }
+        continue;
+      }
+      // The pitch: a little race oval round tired grass.
+      model.box(x, 0, z, x, fieldTop - 1, z, M.ConcreteDark);
+      const e = Math.hypot((x - cx) / fx, (z - cz) / fz);
+      const stripe = Math.floor((x - x0) / 4) % 2 ? M.Turf : M.TurfDark;
+      const surface =
+        e > 0.92 || e < 0.5
+          ? e > 0.96
+            ? M.Concrete
+            : stripe
+          : e > 0.88 || e < 0.54
+            ? Math.floor(Math.atan2(z - cz, x - cx) * 6) & 1
+              ? M.Hazard
+              : M.HazardBlack
+            : Math.abs(e - 0.71) < 0.025 && Math.floor(Math.atan2(z - cz, x - cx) * 8) & 1
+              ? M.LineWhite
+              : M.Asphalt;
+      model.set(x, fieldTop, z, surface);
+    }
+  }
+
+  // Ribs up the outer wall and arches between them at the bottom, all the way round.
+  for (let z = z0; z <= z1; z++) {
+    for (let x = x0; x <= x1; x++) {
+      if (inward(x, z) !== 0) continue;
+      const straightX = x > x0 + corner && x < x1 - corner;
+      const straightZ = z > z0 + corner && z < z1 - corner;
+      if (!straightX && !straightZ) continue;
+      const a = straightX ? x : z;
+      const [ox, oz] = straightX ? [0, z === z0 ? -1 : 1] : [x === x0 ? -1 : 1, 0];
+      if (straightX && z === z1 && Math.abs(x - gate) <= gateHalf + 2) continue;
+      if (a % 8 === 0) {
+        model.box(x + ox, 0, z + oz, x + ox, H - 2, z + oz, M.ConcreteDark);
+        continue;
+      }
+      const inArch = a % 8;
+      const archTop = inArch === 1 || inArch === 7 ? 4 : inArch === 2 || inArch === 6 ? 6 : 7;
+      const lit = random(a >> 3, 11, ox + oz * 3) < 0.55;
+      for (let y = 1; y < archTop; y++) {
+        model.set(x, y, z, 0);
+        model.set(x - ox, y, z - oz, lit ? M.Shopfront : M.Glass);
+      }
+      // A warm strip of lamps under the rim, and a row of small windows.
+      model.set(x, H - 4, z, a % 4 === 0 ? M.NeonAmber : M.Lamp);
+      if (inArch >= 3 && inArch <= 5)
+        for (const y of [13, 14, 20, 21]) {
+          model.set(x, y, z, 0);
+          model.set(x - ox, y, z - oz, window(random(a >> 2, 12 + (y >> 3), oz)));
+        }
+    }
+  }
+
+  // The gate: a deep recess with a hazard frame, the lit tunnel behind its roll-up door.
+  for (let x = gate - gateHalf; x <= gate + gateHalf; x++) {
+    for (let y = 0; y < gateHeight; y++) {
+      const edge = Math.abs(x - gate) === gateHalf || y === gateHeight - 1;
+      if (edge) {
+        model.set(x, y, z1 + 1, ((x + y) >> 1) % 2 ? M.Hazard : M.HazardBlack);
+        continue;
+      }
+      for (let d = 0; d < wall + 1; d++) model.set(x, y, z1 - d, 0);
+      model.set(
+        x,
+        y,
+        z1 - wall - 1,
+        y < 4 ? M.Shopfront : y > gateHeight - 4 ? (y % 2 ? M.Door : M.DoorDark) : M.Glass
+      );
+    }
+    if (Math.abs(x - gate) < gateHalf) model.set(x, gateHeight, z1 + 1, M.Lamp);
+  }
+  neonSign(model, 'СТАДИОН', gate, gateHeight + 3, z1 + 1, 'z', M.NeonCyan, 2);
+
+  // Floodlight masts over the four corners, their lamps turned to the pitch.
+  for (const [sx, sz] of [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ]) {
+    const mx = Math.round((sx < 0 ? x0 + corner : x1 - corner) + sx * (corner - 2) * Math.SQRT1_2);
+    const mz = Math.round((sz < 0 ? z0 + corner : z1 - corner) + sz * (corner - 2) * Math.SQRT1_2);
+    const top = H + 30;
+    model.box(mx, H, mz, mx, top, mz, M.MetalDark);
+    for (let y = H + 3; y < top; y += 4) model.set(mx - sx, y, mz, M.Metal);
+    model.box(mx - 2, top + 1, mz - 2, mx + 2, top + 3, mz + 2, M.MetalDark);
+    for (let a = -2; a <= 2; a++)
+      for (let y = top + 1; y <= top + 3; y++) {
+        model.set(mx - sx * 2, y, mz + a, a % 2 ? M.Floodlight : M.Lamp);
+        model.set(mx + a, y, mz - sz * 2, a % 2 ? M.Floodlight : M.Lamp);
+      }
+    model.set(mx, top + 4, mz, M.WarningLight);
+  }
+}
+
 function roof(model: VoxelModel, box: Box): void {
   for (let z = box.z0; z <= box.z1; z++) {
     for (let x = box.x0; x <= box.x1; x++) {
@@ -435,6 +613,11 @@ const glyphs: Record<string, string[]> = {
   С: ['111', '100', '100', '100', '111'],
   Т: ['111', '010', '010', '010', '010'],
   Ь: ['100', '100', '111', '101', '111'],
+  В: ['110', '101', '110', '101', '110'],
+  У: ['101', '101', '011', '001', '110'],
+  Ш: ['10101', '10101', '10101', '10101', '11111'],
+  Ы: ['10001', '10001', '11101', '10101', '11101'],
+  '-': ['000', '000', '111', '000', '000'],
 };
 
 /** A letter's rows (top first), '1' = lit. */
@@ -477,7 +660,7 @@ export function letters(
 }
 
 /** A neon word on a dark backing board, centred on `center`. */
-function neonSign(
+export function neonSign(
   model: VoxelModel,
   text: string,
   center: number,

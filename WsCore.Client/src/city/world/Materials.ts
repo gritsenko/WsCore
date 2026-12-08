@@ -96,6 +96,33 @@ export enum M {
   WarningLight,
   /** Tinted car glass with a cold neon edge (the cars' light strips). */
   CarLightStrip,
+  // ---- the stadium and the race -----------------------------------------------------------
+  /** Rubber laid on the asphalt by sliding tyres. */
+  TyreMark,
+  /** The stadium's pitch: tired, smog-dusted grass. */
+  Turf,
+  TurfDark,
+  /** Plastic seats in the stands. */
+  SeatRed,
+  SeatBlue,
+  SeatYellow,
+  /** The crowd's clothes, and faces. */
+  CrowdRed,
+  CrowdBlue,
+  CrowdYellow,
+  CrowdGreen,
+  CrowdWhite,
+  CrowdViolet,
+  Skin,
+  SkinDark,
+  /** A floodlight's lamp: cold white. */
+  Floodlight,
+  /** Army-surplus olive (the ammo crate). */
+  Olive,
+  OliveDark,
+  /** The nitro canister's blue paint. */
+  Canister,
+  CanisterDark,
   Count,
 }
 
@@ -194,6 +221,25 @@ const colors: Partial<Record<M, VoxelMaterial>> = {
   [M.Shopfront]: material(0xe8c890, 0.06, 0.7),
   [M.WarningLight]: material(0xff3020, 0, 1),
   [M.CarLightStrip]: material(0x45e8ff, 0, 1),
+  [M.TyreMark]: material(0x2e2c31, 0.06),
+  [M.Turf]: material(0x6a7a44, 0.1),
+  [M.TurfDark]: material(0x5a6a3a, 0.1),
+  [M.SeatRed]: material(0xa04434, 0.05),
+  [M.SeatBlue]: material(0x3e5e86, 0.05),
+  [M.SeatYellow]: material(0xc49a3a, 0.05),
+  [M.CrowdRed]: material(0xd0503e, 0.1),
+  [M.CrowdBlue]: material(0x4a86c0, 0.1),
+  [M.CrowdYellow]: material(0xe8c050, 0.1),
+  [M.CrowdGreen]: material(0x62a86a, 0.1),
+  [M.CrowdWhite]: material(0xe6ded0, 0.08),
+  [M.CrowdViolet]: material(0x8a5ab0, 0.1),
+  [M.Skin]: material(0xd8a27e, 0.08),
+  [M.SkinDark]: material(0x94623e, 0.08),
+  [M.Floodlight]: material(0xf4f8ff, 0, 1),
+  [M.Olive]: material(0x66703c, 0.06),
+  [M.OliveDark]: material(0x4c5430, 0.06),
+  [M.Canister]: material(0x3466c0, 0.04),
+  [M.CanisterDark]: material(0x24488c, 0.04),
 };
 
 export function cityPalette(body = 0xf2b632): Palette {

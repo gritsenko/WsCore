@@ -56,10 +56,15 @@ public static class CityPhysics
         var acceleration = throttle == 0 ? cars.Coast : spec.Acceleration;
         if (handbrake)
         {
-            target = 0;
-            acceleration = cars.Handbrake.Deceleration;
+            // The locked wheels scrub the whole motion, sideways included — the brake that also
+            // swings the tail round, not a way to slide on for ever.
+            var moving = car.Velocity;
+            var scale = moving > 0 ? MathF.Max(0, moving - cars.Handbrake.Deceleration * dt) / moving : 0;
+            car.Speed *= scale;
+            car.Slip *= scale;
         }
-        car.Speed += Math.Clamp(target - car.Speed, -acceleration * dt, acceleration * dt);
+        else
+            car.Speed += Math.Clamp(target - car.Speed, -acceleration * dt, acceleration * dt);
         var grip = Math.Clamp(MathF.Abs(car.Speed) / 5, throttle == 0 ? 0 : 0.3f, 1);
         var turn = handbrake ? cars.Handbrake.Turn : spec.Turn;
         var turned = steer * turn * grip * MathF.Sign(car.Speed) * dt;

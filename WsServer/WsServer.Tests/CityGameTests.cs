@@ -352,4 +352,113 @@ public class CityGameTests
             Assert.Equal(20, (await NextFrame(ann)).Cars[0].Damage);
         }
     }
+
+    private static Task ToStadium(ServerHarness h, FakeLiveConnection conn) => OnWorld(h, world =>
+    {
+        var driver = world.Find(CarOf(conn))!;
+        var (minX, maxX, minZ, maxZ) = CityMap.Stadium;
+        (driver.X, driver.Z, driver.Speed, driver.Slip) = ((minX + maxX) / 2, (minZ + maxZ) / 2, 0, 0);
+    });
+
+    private static uint RaceIdOf(byte[] state) => BinaryPrimitives.ReadUInt32LittleEndian(state.AsSpan(1));
+
+    [Fact]
+    public async Task The_Stadium_Takes_A_Car_Into_A_Race_With_Bots_And_Gives_It_Back_After()
+    {
+        using var db = new TempDatabase();
+        await using (var h = NewHarness(db.Path))
+        {
+            var ann = await Hello(h, "p-ann", "Ann");
+            var bob = await Hello(h, "p-bob", "Bob");
+            // Away from the gate: refused.
+            await h.Send(ann, CityWire.ActionMessage, CityAction.RaceEnter, 0);
+            Assert.Single(Notices(ann, CityNotice.NotAtStadium));
+            await OnWorld(h, world => world.Find(CarOf(ann))!.Profile.Money = 2000);
+
+            // At the gate: into the lobby; the shop works there.
+            await ToStadium(h, ann);
+            await h.Send(ann, CityWire.ActionMessage, CityAction.RaceEnter, 0);
+            await TestSupport.WaitUntil(() => Data(ann, CityWire.RaceStateMessage).Length > 0);
+            var lobby = Data(ann, CityWire.RaceStateMessage).Last();
+            Assert.NotEqual(0u, RaceIdOf(lobby));
+            Assert.Equal((byte)RacePhase.Gathering, lobby[5]);
+            await h.Send(ann, CityWire.ActionMessage, CityAction.BuyWeapon, RaceRules.Rockets);
+            await h.Send(ann, CityWire.ActionMessage, CityAction.BuyArmor, 1);
+            Assert.Single(Notices(ann, CityNotice.WeaponBought));
+            Assert.Single(Notices(ann, CityNotice.ArmorBought));
+            var paid = LastProfile(ann);
+            Assert.Equal(2000 - RaceRules.Default.Weapons[1].Price - RaceRules.Default.Armor[1].Price, paid.Money);
+
+            // The car is out of the city: Bob's frames no longer have it.
+            var city = await NextFrame(bob, f => f.Cars.All(c => c.Id != CarOf(ann)));
+            Assert.Single(city.Cars);
+
+            // Alone: start now. The grid fills with bots; the race comes in frames of its own.
+            await h.Send(ann, CityWire.ActionMessage, CityAction.RaceStartNow, 0);
+            await TestSupport.WaitUntil(() => ann.Frames.Any(f => f[0] == CityWire.RaceFrameMessage));
+            var started = Data(ann, CityWire.RaceStateMessage).Last();
+            Assert.Equal(RaceRules.Default.Capacity, started[12]);
+            await TestSupport.WaitUntil(() => Data(ann, CityWire.RaceSelfMessage).Length > 0);
+            Assert.DoesNotContain(bob.Frames, f => f[0] == CityWire.RaceFrameMessage);
+            // Keys with the weapon bits reach the racer.
+            await h.Send(ann, CityWire.KeysMessage, 1 | CityRace.KeyGun);
+            Assert.Equal(1 | CityRace.KeyGun, await OnCity(h, s => (int)s.Stadium.RaceOf(ann.Id)!.Find(ann.Id)!.Keys));
+
+            // Leaving: back in the city at the gate, the race gone with its only player.
+            await h.Send(ann, CityWire.ActionMessage, CityAction.RaceLeave, 0);
+            Assert.Equal(0u, RaceIdOf(Data(ann, CityWire.RaceStateMessage).Last()));
+            var back = await NextFrame(bob, f => f.Cars.Any(c => c.Id == CarOf(ann)));
+            var car = back.Cars.Single(c => c.Id == CarOf(ann));
+            Assert.True(CityMap.InStadiumZone(car.X, car.Z));
+            Assert.Equal(0, await OnCity(h, s => s.Stadium.Races.Count));
+        }
+
+        // What was bought is kept.
+        await using (var h = NewHarness(db.Path))
+        {
+            var ann = await Hello(h, "p-ann");
+            var profile = Data(ann, CityWire.ProfileMessage).Last();
+            var tail = profile.AsSpan(profile.Length - 14);
+            Assert.Equal((byte)3, tail[0]); // the gun and rockets
+            Assert.Equal((byte)1, tail[1]); // armour 1
+            Assert.Equal(RaceRules.Default.Weapons[1].Pack, tail[4]);
+        }
+    }
+
+    [Fact]
+    public async Task A_Race_Ends_And_Pays_And_The_Car_Comes_Back_To_The_City()
+    {
+        await using var h = NewHarness();
+        var ann = await Hello(h, "p-ann", "Ann");
+        await ToStadium(h, ann);
+        await h.Send(ann, CityWire.ActionMessage, CityAction.RaceEnter, 0);
+        await h.Send(ann, CityWire.ActionMessage, CityAction.RaceStartNow, 0);
+        await TestSupport.WaitUntil(() => ann.Frames.Any(f => f[0] == CityWire.RaceFrameMessage));
+        // Over the line on the last lap.
+        await OnCity(h, s =>
+        {
+            var race = s.Stadium.RaceOf(ann.Id)!;
+            var racer = race.Find(ann.Id)!;
+            racer.Lap = race.Rules.Laps;
+            racer.NextCheckpoint = 0;
+            var (x, z, heading, index) = race.Track.At(race.Track.Length - 1);
+            (racer.X, racer.Z, racer.Heading, racer.Speed, racer.Index) = (x, z, heading, 20, index);
+            return true;
+        });
+        await TestSupport.WaitUntil(() => Data(ann, CityWire.RaceResultsMessage).Length > 0, TimeSpan.FromSeconds(10));
+        Assert.Single(Notices(ann, CityNotice.RacePrize));
+        Assert.Equal(RaceRules.Default.Rewards[0], LastProfile(ann).Money);
+        // After the results: back in the city.
+        await OnCity(h, s =>
+        {
+            foreach (var race in s.Stadium.Races)
+                for (var i = 0; i < 400 && race.Phase != RacePhase.Over; i++)
+                    race.Tick(0.033f);
+            return true;
+        });
+        await TestSupport.WaitUntil(() => RaceIdOf(Data(ann, CityWire.RaceStateMessage).Last()) == 0);
+        var frame = await NextFrame(ann, f => f.Cars.Any(c => c.Id == CarOf(ann)));
+        Assert.Single(frame.Cars);
+    }
 }
+

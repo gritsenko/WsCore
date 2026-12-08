@@ -119,12 +119,12 @@ public class CityGameplayTests
     public void The_shared_sample_drive_ends_where_the_page_expects()
     {
         var car = SampleDrive();
-        // In the middle of a drift: sliding left at 14.5 while going 12.3 ahead.
-        Assert.Equal(73.2867f, car.X, 0.01f);
-        Assert.Equal(29.7701f, car.Z, 0.01f);
-        Assert.Equal(-2.70099f, car.Heading, 0.001f);
-        Assert.Equal(12.3313f, car.Speed, 0.01f);
-        Assert.Equal(-14.4979f, car.Slip, 0.01f);
+        // A flick of the handbrake, then counter-steered: still sliding right at 2.9 at 30.7 ahead.
+        Assert.Equal(72.0796f, car.X, 0.01f);
+        Assert.Equal(32.4596f, car.Z, 0.01f);
+        Assert.Equal(1.84140f, car.Heading, 0.001f);
+        Assert.Equal(30.7346f, car.Speed, 0.01f);
+        Assert.Equal(2.92108f, car.Slip, 0.01f);
     }
 
     private static CarBody SampleDrive()
@@ -132,7 +132,7 @@ public class CityGameplayTests
         var car = new CarBody { Heading = MathF.PI / 2 };
         for (var i = 0; i < 112; i++)
         {
-            var keys = i < 60 ? 1 : i < 75 ? 1 | 4 : i < 105 ? 1 | 4 | 16 : 1 | 8;
+            var keys = i < 60 ? 1 : i < 75 ? 1 | 4 : i < 85 ? 1 | 4 | 16 : 1 | 8;
             CityPhysics.Step(car, keys, Dt, Cars, Cars[0], 0, (_, _) => -1);
         }
         return car;
@@ -180,6 +180,31 @@ public class CityGameplayTests
         for (var i = 0; i < 15; i++)
             CityPhysics.Step(car, 1 | 4 | 16, Dt, Cars, Cars[0], 0, (_, _) => -1);
         Assert.True(car.Slip < -Cars.Grip.Breakaway, $"slip {car.Slip}");
+    }
+
+    [Fact]
+    public void The_handbrake_stops_as_hard_as_the_brake_and_a_handbrake_turn_does_not_slide_on()
+    {
+        float Stop(int keys, out float turned)
+        {
+            var car = new CarBody { Speed = 31 };
+            var steps = 0;
+            while (car.Velocity > 0.5f && steps < 400)
+            {
+                CityPhysics.Step(car, keys, Dt, Cars, Cars[0], 0, (_, _) => -1);
+                steps++;
+            }
+            turned = MathF.Abs(car.Heading);
+            return MathF.Sqrt(car.X * car.X + car.Z * car.Z);
+        }
+
+        var brake = Stop(2, out _);
+        var handbrake = Stop(16, out _);
+        Assert.True(handbrake < brake * 1.15f, $"handbrake {handbrake} vs brake {brake}");
+        // Wheel over: the tail swings round, and the car stops sooner still.
+        var swing = Stop(16 | 4, out var turned);
+        Assert.True(swing < handbrake, $"turn {swing} vs straight {handbrake}");
+        Assert.True(turned > 1.2f, $"turned {turned}");
     }
 
     /// <summary>A wall along x = 10 (the car's side of it is x &lt; 10), as a round car of CarRadius meets it.</summary>

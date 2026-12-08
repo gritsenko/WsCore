@@ -4,8 +4,11 @@ import {
   CityAction,
   CityNoticeKind,
   Down,
+  RacePhase,
   readData,
   readFrame,
+  readRaceFrame,
+  ShotKind,
   Watching,
   WalkerState,
   writeAction,
@@ -20,6 +23,8 @@ describe('city wire', () => {
   it('writes keys, hello and actions', () => {
     expect([...writeKeys(17)]).toEqual([1, 17]);
     expect([...writeKeys(255)]).toEqual([1, 31]);
+    expect([...writeKeys(255, true)]).toEqual([1, 255]);
+    expect([...writeAction(CityAction.RaceEnter, 0)]).toEqual([3, 5, 0]);
     expect([...writeHello()]).toEqual([2]);
     expect([...writeAction(CityAction.Buy, 2)]).toEqual([3, 1, 2]);
   });
@@ -39,7 +44,8 @@ describe('city wire', () => {
     const message = readData(
       hex(
         '02D204000003010300190007000000000000000088B3400200000000004CCD40' +
-          '00000000000000000000000000000000000000000000000000000000000000000064'
+          '00000000000000000000000000000000000000000000000000000000000000000064' +
+          '0301640002000400000001000000'
       )
     );
     expect(message).toEqual({
@@ -61,8 +67,91 @@ describe('city wire', () => {
         orderDeadlineMs: 0,
         orderTipMs: 0,
         quality: 100,
+        weapons: 3,
+        armor: 1,
+        ammo: [100, 2, 0],
+        races: 4,
+        raceWins: 1,
       },
     });
+    // An older server's profile (no stadium part) still reads.
+    const old = readData(
+      hex(
+        '02D204000003010300190007000000000000000088B3400200000000004CCD40' +
+          '00000000000000000000000000000000000000000000000000000000000000000064'
+      )
+    );
+    expect(old?.kind === Down.Profile && old.profile.weapons).toBe(1);
+  });
+
+  it('reads the race messages', () => {
+    expect(readData(hex('040300000002000000000401010900000000050006D090D0BDD18F'))).toEqual({
+      kind: Down.RaceState,
+      race: {
+        raceId: 3,
+        phase: RacePhase.Racing,
+        phaseLeft: 0,
+        laps: 4,
+        capacity: 1,
+        entrants: [{ id: 9, flags: 0, color: 5, model: 0, name: 'Аня' }],
+      },
+    });
+    expect(readData(hex('0601090000000000000080BF000000000006D090D0BDD18F'))).toEqual({
+      kind: Down.RaceResults,
+      results: [{ id: 9, place: 0, flags: 0, finishSeconds: -1, kills: 0, prize: 0, name: 'Аня' }],
+    });
+    const self = readData(
+      hex('0500007A420000FA420728000100010001000000000000000000000000000100000000')
+    );
+    expect(self?.kind === Down.RaceSelf && self.self).toEqual({
+      hp: 62.5,
+      maxHp: 125,
+      weapons: 7,
+      ammo: [40, 1, 0],
+      lap: 1,
+      place: 0,
+      racers: 1,
+      kills: 0,
+      nitro: 0,
+      shield: 0,
+      down: 0,
+      nextCheckpoint: 1,
+      raceSeconds: 0,
+    });
+    const frame = readRaceFrame(
+      hex(
+        '02000000000070A74002000000000109000000050000320100' +
+          '0000F0C1000078C20000000000004841000000C0' +
+          '010100010000F0C1333381C20000' +
+          '0102000000F0C19A996DC200' +
+          '12010101010101010101010101010101010101'
+      )
+    )!;
+    expect(frame.serverTimeMs).toBe(3000);
+    expect(frame.phase).toBe(RacePhase.Racing);
+    expect(frame.racers).toEqual([
+      {
+        id: 9,
+        color: 5,
+        model: 0,
+        flags: 0,
+        hp: 50,
+        lap: 1,
+        place: 0,
+        x: -30,
+        z: -62,
+        heading: 0,
+        speed: 12.5,
+        slip: -2,
+      },
+    ]);
+    expect(frame.shots).toHaveLength(1);
+    expect(frame.shots[0]).toMatchObject({ id: 1, kind: ShotKind.Rocket, x: -30, heading: 0 });
+    expect(frame.shots[0].z).toBeCloseTo(-64.6, 4);
+    expect(frame.mines[0]).toMatchObject({ id: 2, x: -30, armed: false });
+    expect(frame.mines[0].z).toBeCloseTo(-59.4, 4);
+    expect(frame.bonuses).toEqual(new Array(18).fill(true));
+    expect(readRaceFrame(hex('0100'))).toBeNull();
   });
 
   it('reads a frame', () => {

@@ -1,0 +1,382 @@
+/*
+ * The stadium's panels, in the city HUD's pixel art (city.css: units --u, frames, wells,
+ * buttons). `main[data-race]` is set while in a race (`lobby` before the start, `race` after):
+ * the city's own panels step aside.
+ */
+
+/* The city's name tags and order labels stay where they were last drawn: hide them; the
+   race draws its own (#race-tags), which go with it. */
+main[data-race] #tags,
+main:not([data-race]) #race-tags,
+main[data-race] .order,
+main[data-race] .gauges,
+main[data-race] #arrow,
+main[data-race] .keyboard:not(.race-keyboard),
+main[data-race] #wrecked {
+  display: none;
+}
+
+.race-keyboard,
+main[data-race='lobby'] .race-keyboard {
+  display: none;
+}
+
+main[data-race='race'] .race-keyboard {
+  display: block;
+}
+
+.touch main[data-race] .race-keyboard {
+  display: none;
+}
+
+.race-head {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+}
+
+.race-head h2 {
+  flex: 1;
+  font-size: inherit;
+  font-weight: normal;
+  color: var(--amber);
+  text-transform: uppercase;
+}
+
+.race-text,
+.race-note {
+  color: var(--dim);
+}
+
+.race-note {
+  color: var(--amber-light);
+}
+
+/* ---- the gate ---- */
+
+.stadium-gate {
+  position: absolute;
+  left: 50%;
+  bottom: calc(6 * var(--u));
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(5 * var(--u));
+  width: min(calc(240 * var(--u)), calc(100% - 12 * var(--u)));
+  padding: calc(4 * var(--u));
+  z-index: 2;
+}
+
+.stadium-gate .tab,
+.race-lobby .tab,
+.race-results .tab {
+  position: static;
+  display: block;
+  width: max-content;
+  translate: 0;
+  margin: 0 auto;
+}
+
+/* ---- the lobby ---- */
+
+.race-lobby {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  display: flex;
+  flex-direction: column;
+  gap: calc(5 * var(--u));
+  width: min(calc(420 * var(--u)), calc(100% - 12 * var(--u)));
+  max-height: calc(100% - 16 * var(--u));
+  overflow-y: auto;
+  padding: calc(4 * var(--u));
+  z-index: 2;
+}
+
+.race-clock,
+.race-money {
+  padding: 0 calc(4 * var(--u));
+  color: var(--amber-light);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.race-entrants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(3 * var(--u)) calc(8 * var(--u));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.race-entrants li {
+  display: flex;
+  align-items: center;
+  gap: calc(3 * var(--u));
+}
+
+.race-entrants li.own {
+  color: var(--amber-light);
+}
+
+.race-entrants li.bots {
+  color: var(--dim);
+}
+
+.swatch {
+  width: calc(6 * var(--u));
+  height: calc(6 * var(--u));
+  box-shadow: 0 0 0 var(--u) var(--ink-dark);
+}
+
+.race-shop {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: calc(4 * var(--u));
+}
+
+.race-item {
+  display: flex;
+  flex-direction: column;
+  gap: calc(3 * var(--u));
+  padding: calc(3 * var(--u));
+}
+
+.race-item h3 {
+  font-size: inherit;
+  font-weight: normal;
+  color: var(--amber);
+  text-transform: uppercase;
+}
+
+.race-item[data-owned] h3 {
+  color: var(--good);
+}
+
+.race-item-state,
+.race-item-ammo {
+  color: var(--dim);
+}
+
+.race-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: calc(4 * var(--u));
+}
+
+/* ---- the race's own panel ---- */
+
+.race-hud {
+  position: absolute;
+  left: calc(6 * var(--u));
+  top: calc(6 * var(--u));
+  display: flex;
+  align-items: flex-start;
+  gap: calc(4 * var(--u));
+  width: calc(150 * var(--u));
+  padding: calc(4 * var(--u));
+  z-index: 1;
+}
+
+.race-hud .tab {
+  position: absolute;
+  top: calc(-4 * var(--u));
+  left: calc(8 * var(--u));
+}
+
+.race-rows {
+  flex: 1;
+  display: grid;
+  gap: calc(3 * var(--u));
+  padding-top: calc(4 * var(--u));
+}
+
+.race-row {
+  display: grid;
+  grid-template-columns: auto auto auto auto;
+  align-items: baseline;
+  justify-content: start;
+  gap: calc(3 * var(--u));
+  color: var(--dim);
+}
+
+.race-big {
+  font-size: calc(16 * var(--u));
+  line-height: calc(16 * var(--u));
+  color: var(--amber-light);
+  text-shadow: var(--outline);
+  margin-right: calc(6 * var(--u));
+}
+
+.race-hp {
+  display: flex;
+  gap: var(--u);
+  /* The well's frame takes 4u a side: the segments get 6u. */
+  height: calc(14 * var(--u));
+}
+
+.race-hp i {
+  flex: 1;
+  background: #3a2a20;
+}
+
+.race-hp i[data-on] {
+  background: var(--good);
+}
+
+.race-hp[data-level='worn'] i[data-on] {
+  background: var(--amber);
+}
+
+.race-hp[data-level='bad'] i[data-on] {
+  background: var(--bad);
+}
+
+.race-ammo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(2 * var(--u)) calc(6 * var(--u));
+}
+
+.race-ammo-item[data-empty] {
+  color: var(--bad);
+}
+
+.race-boosts {
+  color: var(--cyan);
+}
+
+.race-kills {
+  color: var(--good);
+}
+
+.race-time {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.race-out {
+  padding: var(--u);
+}
+
+/* ---- the big lights ---- */
+
+.race-center {
+  position: absolute;
+  left: 50%;
+  top: 34%;
+  translate: -50% -50%;
+  font-size: calc(48 * var(--u));
+  line-height: calc(48 * var(--u));
+  color: var(--amber-light);
+  text-transform: uppercase;
+  text-shadow: var(--outline);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.race-center[data-tone='bad'] {
+  font-size: calc(24 * var(--u));
+  line-height: calc(24 * var(--u));
+  color: var(--bad);
+}
+
+/* ---- the results ---- */
+
+.race-results {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  display: flex;
+  flex-direction: column;
+  gap: calc(5 * var(--u));
+  width: min(calc(300 * var(--u)), calc(100% - 12 * var(--u)));
+  max-height: calc(100% - 16 * var(--u));
+  overflow-y: auto;
+  padding: calc(4 * var(--u));
+  z-index: 2;
+}
+
+.race-table {
+  display: grid;
+  gap: calc(2 * var(--u));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.race-table li {
+  display: grid;
+  grid-template-columns: calc(10 * var(--u)) 1fr auto auto auto;
+  gap: calc(5 * var(--u));
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.race-table li.own {
+  color: var(--amber-light);
+}
+
+.race-place {
+  color: var(--amber);
+}
+
+.race-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.race-prize {
+  color: var(--good);
+}
+
+/* ---- touch: the weapons above the pedals ---- */
+
+.weapons {
+  display: none;
+}
+
+.touch main[data-race='race'] .weapons {
+  /* A row above the pedals, clear of the stick on the left. */
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6 * var(--u));
+  display: flex;
+  flex-direction: row;
+  gap: calc(4 * var(--u));
+  align-items: flex-end;
+}
+
+.pedal-weapon {
+  width: calc(52 * var(--u));
+  height: calc(40 * var(--u));
+}
+
+.pedal-gun {
+  width: calc(62 * var(--u));
+  height: calc(52 * var(--u));
+  border-image-source: var(--frame-danger);
+}
+
+@media (max-width: 700px) {
+  .race-shop {
+    grid-template-columns: 1fr;
+  }
+
+  .race-lobby,
+  .race-results {
+    inset: 0;
+    translate: none;
+    width: auto;
+    max-height: none;
+  }
+
+  .race-hud {
+    width: calc(120 * var(--u));
+  }
+}

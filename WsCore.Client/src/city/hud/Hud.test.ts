@@ -24,6 +24,11 @@ const profile = (changes: Partial<CityProfile> = {}): CityProfile => ({
   deliveries: 0,
   earned: 0,
   cooldownUntilMs: 0,
+  weapons: 1,
+  armor: 0,
+  ammo: [0, 0, 0],
+  races: 0,
+  raceWins: 0,
   ...changes,
 });
 

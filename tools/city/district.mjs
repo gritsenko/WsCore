@@ -21,6 +21,11 @@ const kerbLine = half + 1.3;
 const garageStreet = roadCenters[3];
 const garage = { minX: -66, maxX: -46, minZ: garageStreet - half - 1, maxZ: garageStreet - 3 };
 const bays = { x: -72, z: garageStreet + 2, step: 4.5, perRow: 8 };
+// The stadium: block (2, 2), its gate on the same street z = 84 (between the nodes x = 28 and
+// 84). The zone is where a car stops to enter it — the near (westbound) lane in front of the
+// gate; a car back from a race comes out there, heading west with the traffic.
+const stadium = { minX: 46, maxX: 66, minZ: garageStreet - half - 1, maxZ: garageStreet - 3 };
+const stadiumExit = { x: 56, z: garageStreet - half / 2, heading: -Math.PI / 2 };
 
 const blockCentre = i => (roadCenters[i] + roadCenters[i + 1]) / 2;
 const r1 = value => Math.round(value * 10) / 10;
@@ -74,12 +79,14 @@ const B = (i, j) => [blockCentre(i), blockCentre(j)];
   building(x, z + 8, 26, 10, 10, 'stack');
 
   [x, z] = B(2, 2);
-  building(x, z, 26, 26, 20, 'mega');
+  // Low, so it hides nothing of the street north of it.
+  building(x, z - 1, 28, 26, 8, 'stadium');
 }
 
 // ---- the sidewalks: lamps and planters between the intersections ----------------------------
-const nearGarage = (x, z) =>
-  x > garage.minX - 3 && x < garage.maxX + 3 && z > garage.minZ - 3 && z < garage.maxZ + 3;
+const nearZone = (zone, x, z) =>
+  x > zone.minX - 3 && x < zone.maxX + 3 && z > zone.minZ - 3 && z < zone.maxZ + 3;
+const nearGarage = (x, z) => nearZone(garage, x, z) || nearZone(stadium, x, z);
 for (const axis of roadCenters) {
   for (let k = 0; k + 1 < roadCenters.length; k++) {
     const mid = blockCentre(k);
@@ -99,7 +106,7 @@ for (const axis of roadCenters) {
   }
 }
 
-const district = { limit, roadCenters, roadWidth, sidewalk, garage, bays, buildings, props };
+const district = { limit, roadCenters, roadWidth, sidewalk, garage, bays, stadium, stadiumExit, buildings, props };
 const out = fileURLToPath(
   new URL('../../WsServer/WsServer/Games/City/District.json', import.meta.url)
 );

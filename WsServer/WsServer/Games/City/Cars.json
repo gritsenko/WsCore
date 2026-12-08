@@ -1,5 +1,5 @@
 {
-  "handbrake": { "deceleration": 12, "turn": 3.4 },
+  "handbrake": { "deceleration": 22, "turn": 3.4 },
   "grip": { "hold": 58, "slide": 20, "breakaway": 6, "handbrake": 7 },
   "coast": 8,
   "wreckedSpeed": 6,

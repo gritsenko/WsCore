@@ -13,6 +13,18 @@ public static class CityAction
     /// <summary>The selected car.</summary>
     public const byte Repair = 3;
     public const byte CancelOrder = 4;
+    /// <summary>Into the stadium's next race (from its gate, without an order).</summary>
+    public const byte RaceEnter = 5;
+    /// <summary>Out of the lobby / the race, back to the city.</summary>
+    public const byte RaceLeave = 6;
+    /// <summary>Arg = the weapon.</summary>
+    public const byte BuyWeapon = 7;
+    /// <summary>Arg = the armour level (the next one).</summary>
+    public const byte BuyArmor = 8;
+    /// <summary>Arg = the weapon: one pack of its ammo.</summary>
+    public const byte BuyAmmo = 9;
+    /// <summary>The only player in the lobby starts at once.</summary>
+    public const byte RaceStartNow = 10;
 }
 
 /// <summary>A one-off message to one driver (<see cref="CityWire.NoticeMessage"/>): what happened and how much.</summary>
@@ -31,6 +43,25 @@ public static class CityNotice
     public const byte Wrecked = 11;
     public const byte NotInGarage = 12;
     public const byte FreeRepair = 14;
+    /// <summary>Amount = the prize (place + kills), arg = the place (0-based).</summary>
+    public const byte RacePrize = 15;
+    /// <summary>Amount = the reward for it (paid with the prize).</summary>
+    public const byte RaceKill = 16;
+    public const byte RaceDestroyed = 17;
+    /// <summary>Arg = the bonus kind (<see cref="CityRace.BonusAmmo"/>…).</summary>
+    public const byte RaceBonus = 18;
+    /// <summary>Amount = the price, arg = the weapon.</summary>
+    public const byte WeaponBought = 19;
+    /// <summary>Amount = the price, arg = the level.</summary>
+    public const byte ArmorBought = 20;
+    /// <summary>Amount = the price, arg = the weapon.</summary>
+    public const byte AmmoBought = 21;
+    /// <summary>Not at the stadium's gate (or not stopped there).</summary>
+    public const byte NotAtStadium = 22;
+    /// <summary>A passenger or a parcel on board: deliver it first.</summary>
+    public const byte RaceHasOrder = 23;
+    /// <summary>The ammo store of that weapon is full.</summary>
+    public const byte AmmoFull = 24;
     /// <summary>Set in the arg of <see cref="Delivered"/> when the fare included the tip.</summary>
     public const byte TipFlag = 0x80;
 }
@@ -45,14 +76,16 @@ public static class CityNotice
 ///             every 100 ms while driving; the server lets go after 0.4 s without them
 ///   Hello  2: — "give me a car" (also after every reconnect)
 ///   Action 3: u8 action (<see cref="CityAction"/>), u8 arg
-/// Frame (server → page, latest-wins): see <see cref="Frame"/>.
-/// Data (server → page, reliable): Welcome 1, Profile 2, Notice 3.
+/// Frame (server → page, latest-wins): the city 1 (<see cref="Frame"/>), a race 2 (<see cref="RaceFrame"/>).
+/// Data (server → page, reliable): Welcome 1, Profile 2, Notice 3, RaceState 4, RaceSelf 5, RaceResults 6.
+/// In a race the keys use all 8 bits (32 the gun, 64 a rocket, 128 a mine).
 /// </summary>
 public static class CityWire
 {
     public const byte KeysMessage = 1, HelloMessage = 2, ActionMessage = 3;
-    public const byte FrameMessage = 1;
+    public const byte FrameMessage = 1, RaceFrameMessage = 2;
     public const byte WelcomeMessage = 1, ProfileMessage = 2, NoticeMessage = 3;
+    public const byte RaceStateMessage = 4, RaceSelfMessage = 5, RaceResultsMessage = 6;
     /// <summary>Why the page only watches (Welcome).</summary>
     public const byte WatchNone = 0, WatchOtherTab = 1, WatchFull = 2;
     public const byte KeyMask = 31;
@@ -93,7 +126,8 @@ public static class CityWire
     /// The player's own state: u8 2, i32 money, u8 owned (bit = car), u8 selected, u8 n,
     /// n × u8 damage, u32 deliveries, f64 earned, u8 streak, f64 cooldownUntilMs, then the order:
     /// u32 id (0 = none), u8 kind, f32 x, f32 z, i32 reward (now, no tip), f64 deadlineMs,
-    /// f64 tipMs, u8 quality. Times are the frames' serverTimeMs.
+    /// f64 tipMs, u8 quality. Times are the frames' serverTimeMs. Then the stadium: u8 weapons,
+    /// u8 armor, u16 gun ammo, u8 rockets, u8 mines (in store), u32 races, u32 wins.
     /// </summary>
     public static byte[] Profile(CityProfile profile, CityDriver? driver)
     {
@@ -118,6 +152,158 @@ public static class CityWire
         w.F64(order?.DeadlineMs ?? 0);
         w.F64(order?.TipMs ?? 0);
         w.U8((byte)(order?.Quality ?? 100));
+        w.U8(profile.Weapons);
+        w.U8(profile.Armor);
+        w.U16((ushort)Math.Clamp(profile.Ammo[0], 0, ushort.MaxValue));
+        w.U8((byte)Math.Clamp(profile.Ammo[1], 0, byte.MaxValue));
+        w.U8((byte)Math.Clamp(profile.Ammo[2], 0, byte.MaxValue));
+        w.U32((uint)Math.Max(0, profile.Races));
+        w.U32((uint)Math.Max(0, profile.RaceWins));
+        return w.ToArray();
+    }
+
+    // ---- the stadium ----------------------------------------------------------------------
+
+    /// <summary>
+    /// The race this page is in (sent on every change of the lobby / the phase): u8 4, u32 race
+    /// (0 = none: back in the city), u8 phase, f32 seconds left of it, u8 laps, u8 capacity,
+    /// u8 n × [u32 id, u8 flags (<see cref="Racer.Flags"/>), u8 color, u8 model, u8 n + name].
+    /// While gathering only the players are listed; from the start, every car.
+    /// </summary>
+    public static byte[] RaceState(CityRace? race)
+    {
+        var w = new Writer(128);
+        w.U8(RaceStateMessage);
+        w.U32(race == null ? 0 : (uint)race.Id);
+        w.U8((byte)(race?.Phase ?? RacePhase.Over));
+        w.F32(race?.PhaseLeft ?? 0);
+        w.U8((byte)(race?.Rules.Laps ?? 0));
+        w.U8((byte)(race?.Rules.Capacity ?? 0));
+        var racers = race?.Racers ?? [];
+        var count = Math.Min(byte.MaxValue, racers.Count);
+        w.U8((byte)count);
+        for (var i = 0; i < count; i++)
+        {
+            var racer = racers[i];
+            w.U32(racer.Id);
+            w.U8(racer.Flags);
+            w.U8(racer.Color);
+            w.U8(racer.Model);
+            w.Name(racer.Name);
+        }
+        return w.ToArray();
+    }
+
+    /// <summary>
+    /// The racer's own panel: u8 5, f32 hp, f32 max hp, u8 weapons, u16 gun, u8 rockets, u8 mines,
+    /// u8 lap (0 = before the line), u8 place (0-based), u8 racers, u8 kills, f32 nitro left,
+    /// f32 shield left, f32 respawn left, u8 next checkpoint, f32 race seconds.
+    /// </summary>
+    public static byte[] RaceSelf(CityRace race, Racer racer)
+    {
+        var w = new Writer(48);
+        w.U8(RaceSelfMessage);
+        w.F32(racer.Hp);
+        w.F32(racer.MaxHp);
+        w.U8(racer.Weapons);
+        w.U16((ushort)Math.Clamp(racer.Ammo[0], 0, ushort.MaxValue));
+        w.U8((byte)Math.Clamp(racer.Ammo[1], 0, byte.MaxValue));
+        w.U8((byte)Math.Clamp(racer.Ammo[2], 0, byte.MaxValue));
+        w.U8((byte)Math.Clamp(racer.Lap, 0, byte.MaxValue));
+        w.U8((byte)racer.Place);
+        w.U8((byte)race.Racers.Count);
+        w.U8((byte)Math.Min(byte.MaxValue, racer.Kills));
+        w.F32(MathF.Max(0, racer.Nitro));
+        w.F32(MathF.Max(0, racer.Shield));
+        w.F32(MathF.Max(0, racer.Down));
+        w.U8((byte)racer.NextCheckpoint);
+        w.F32(race.RaceSeconds);
+        return w.ToArray();
+    }
+
+    /// <summary>
+    /// The final table: u8 6, u8 n × [u32 id, u8 place, u8 flags, f32 finish seconds (−1 = did not
+    /// finish), u8 kills, i32 prize, u8 n + name], by place.
+    /// </summary>
+    public static byte[] RaceResults(CityRace race)
+    {
+        var w = new Writer(256);
+        w.U8(RaceResultsMessage);
+        var racers = race.Racers.OrderBy(r => r.Place).ToArray();
+        w.U8((byte)Math.Min(byte.MaxValue, racers.Length));
+        foreach (var racer in racers.Take(byte.MaxValue))
+        {
+            w.U32(racer.Id);
+            w.U8((byte)racer.Place);
+            w.U8(racer.Flags);
+            w.F32(racer.Finished ? racer.FinishSeconds : -1);
+            w.U8((byte)Math.Min(byte.MaxValue, racer.Kills));
+            w.I32(racer.Prize);
+            w.Name(racer.Name);
+        }
+        return w.ToArray();
+    }
+
+    /// <summary>
+    /// A race now: u8 2, f64 serverTimeMs, u8 phase, f32 seconds left of it,
+    /// u8 racers × [u32 id, u8 color, u8 model, u8 flags, u8 hp percent, u8 lap, u8 place,
+    /// f32 x, f32 z, f32 heading, f32 speed, f32 slip],
+    /// u8 shots × [u16 id, u8 kind, f32 x, f32 z, u16 heading],
+    /// u8 mines × [u16 id, f32 x, f32 z, u8 armed],
+    /// u8 bonuses × [u8 there] (in the track's order).
+    /// </summary>
+    public static byte[] RaceFrame(CityRace race)
+    {
+        var w = new Writer(512);
+        w.U8(RaceFrameMessage);
+        w.F64(race.TimeMs);
+        w.U8((byte)race.Phase);
+        w.F32(race.PhaseLeft);
+        var racers = race.Racers;
+        w.U8((byte)Math.Min(byte.MaxValue, racers.Count));
+        foreach (var racer in racers.Take(byte.MaxValue))
+        {
+            w.U32(racer.Id);
+            w.U8(racer.Color);
+            w.U8(racer.Model);
+            w.U8(racer.Flags);
+            w.U8((byte)Math.Clamp((int)MathF.Ceiling(racer.Hp * 100 / MathF.Max(1, racer.MaxHp)), 0, 100));
+            w.U8((byte)Math.Clamp(racer.Lap, 0, byte.MaxValue));
+            w.U8((byte)racer.Place);
+            w.F32(racer.X);
+            w.F32(racer.Z);
+            w.F32(racer.Heading);
+            w.F32(racer.Speed);
+            w.F32(racer.Slip);
+        }
+        var shots = race.Shots;
+        var shotCount = Math.Min(byte.MaxValue, shots.Count);
+        w.U8((byte)shotCount);
+        for (var i = 0; i < shotCount; i++)
+        {
+            var shot = shots[i];
+            w.U16(shot.Id);
+            w.U8(shot.Kind);
+            w.F32(shot.X);
+            w.F32(shot.Z);
+            w.U16(AngleToU16(shot.Heading));
+        }
+        var mines = race.Mines;
+        var mineCount = Math.Min(byte.MaxValue, mines.Count);
+        w.U8((byte)mineCount);
+        for (var i = 0; i < mineCount; i++)
+        {
+            var mine = mines[i];
+            w.U16(mine.Id);
+            w.F32(mine.X);
+            w.F32(mine.Z);
+            w.U8(mine.Armed ? (byte)1 : (byte)0);
+        }
+        var bonuses = race.BonusLeft;
+        var bonusCount = Math.Min(byte.MaxValue, bonuses.Count);
+        w.U8((byte)bonusCount);
+        for (var i = 0; i < bonusCount; i++)
+            w.U8(bonuses[i] <= 0 ? (byte)1 : (byte)0);
         return w.ToArray();
     }
 
@@ -136,11 +322,14 @@ public static class CityWire
         w.U8(FrameMessage);
         w.F64(world.TimeMs);
 
-        w.U8((byte)Math.Min(byte.MaxValue, world.Drivers.Count));
+        var present = Math.Min(byte.MaxValue, world.Present);
+        w.U8((byte)present);
         var n = 0;
         foreach (var driver in world.Drivers)
         {
-            if (n++ == byte.MaxValue)
+            if (driver.Away)
+                continue;
+            if (n++ == present)
                 break;
             w.U32(driver.ClientId);
             w.U8(driver.Color);

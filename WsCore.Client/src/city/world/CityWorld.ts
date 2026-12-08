@@ -61,7 +61,8 @@ export function bay(index: number): { x: number; z: number } {
 const toVoxel = (world: number) => Math.floor((world + worldHalf) / voxelSize);
 const toWorld = (voxel: number) => (voxel + 0.5) * voxelSize - worldHalf;
 
-interface Placed {
+/** A model placed in a voxel scene: where its voxel (0, 0, 0) sits, in the scene's voxels. */
+export interface Placed {
   model: VoxelModel;
   x: number;
   y: number;
@@ -70,6 +71,133 @@ interface Placed {
   shared?: MeshData;
   /** Big enough to hide a car: the car's silhouette shows through it (buildings). */
   occluder?: boolean;
+}
+
+/** The ground of a voxel scene: columns of voxels, meshed in square tiles. */
+export interface SceneGround {
+  /** Size in voxels: whole chunks (`sceneChunk`) on both sides. */
+  readonly sx: number;
+  readonly sz: number;
+  /** The world x / z of voxel (0, 0)'s corner. */
+  readonly x0: number;
+  readonly z0: number;
+  /** Each column's height in voxels (x + z · sx). */
+  readonly height: Uint8Array;
+  /** The ground's voxels in the tile whose first column is (tx, tz). */
+  tile(tx: number, tz: number, size: number): VoxelModel;
+}
+
+/** The side of a mesh chunk, in voxels. */
+export const sceneChunk = chunk;
+
+/**
+ * Places shared models: each key is meshed once (no face culling against its
+ * neighbours) and every copy is moved into place. Positions are the model's bottom
+ * centre, in the scene's voxels.
+ */
+export function sharedPlacer(
+  palette: Palette,
+  placed: Placed[]
+): (key: string, make: () => VoxelModel, x: number, y: number, z: number) => void {
+  const shared = new Map<string, Placed>();
+  return (key, make, x, y, z) => {
+    let proto = shared.get(key);
+    if (!proto) {
+      const model = make();
+      proto = {
+        model,
+        x: 0,
+        y: 0,
+        z: 0,
+        shared: meshModel(model, { palette, voxelSize, skipBottom: true }),
+      };
+      shared.set(key, proto);
+    }
+    const { model } = proto;
+    placed.push({ model, shared: proto.shared, x: x - (model.sx >> 1), y, z: z - (model.sz >> 1) });
+  };
+}
+
+/**
+ * Meshes a scene — the ground in tiles, then every placed model with the faces hidden by
+ * its neighbours culled — into chunks; occluders apart from the rest.
+ */
+export function meshScene(
+  ground: SceneGround,
+  placed: readonly Placed[],
+  palette: Palette
+): { chunks: MeshData[]; occluders: MeshData[] } {
+  const { sx, sz, x0, z0, height } = ground;
+  // Spatial index of everything placed, for face culling and contact shadows between models.
+  const bucket = 32;
+  const bx = Math.ceil(sx / bucket);
+  const bz = Math.ceil(sz / bucket);
+  const index: Placed[][] = Array.from({ length: bx * bz }, () => []);
+  for (const item of placed) {
+    const fx = Math.max(0, Math.floor(item.x / bucket));
+    const fz = Math.max(0, Math.floor(item.z / bucket));
+    const tx = Math.min(bx - 1, Math.floor((item.x + item.model.sx - 1) / bucket));
+    const tz = Math.min(bz - 1, Math.floor((item.z + item.model.sz - 1) / bucket));
+    for (let z = fz; z <= tz; z++) for (let x = fx; x <= tx; x++) index[x + z * bx].push(item);
+  }
+  const solid = (x: number, y: number, z: number): boolean => {
+    if (x < 0 || z < 0 || x >= sx || z >= sz || y < 0) return false;
+    if (y < height[x + z * sx]) return true;
+    for (const item of index[Math.floor(x / bucket) + Math.floor(z / bucket) * bx]) {
+      if (item.model.get(x - item.x, y - item.y, z - item.z)) return true;
+    }
+    return false;
+  };
+
+  const cx = Math.ceil(sx / chunk);
+  const cz = Math.ceil(sz / chunk);
+  type Part = { mesh: MeshData; offset?: [number, number, number] };
+  const parts: Part[][] = Array.from({ length: cx * cz }, () => []);
+  const occluderParts: Part[][] = Array.from({ length: cx * cz }, () => []);
+  const chunkOf = (x: number, z: number) =>
+    Math.min(cx - 1, Math.max(0, Math.floor(x / chunk))) +
+    Math.min(cz - 1, Math.max(0, Math.floor(z / chunk))) * cx;
+  const at = (x: number, y: number, z: number): [number, number, number] => [
+    x * voxelSize + x0,
+    y * voxelSize,
+    z * voxelSize + z0,
+  ];
+
+  for (let tz = 0; tz < sz; tz += tile) {
+    for (let tx = 0; tx < sx; tx += tile) {
+      const model = ground.tile(tx, tz, tile);
+      parts[chunkOf(tx, tz)].push({
+        mesh: meshModel(model, {
+          palette,
+          voxelSize,
+          origin: [tx, 0, tz],
+          outside: solid,
+          skipBottom: true,
+        }),
+        offset: [x0, 0, z0],
+      });
+    }
+  }
+  for (const item of placed) {
+    const mesh =
+      item.shared ??
+      meshModel(item.model, {
+        palette,
+        voxelSize,
+        origin: [item.x, item.y, item.z],
+        outside: solid,
+        skipBottom: true,
+      });
+    const into = item.occluder ? occluderParts : parts;
+    into[chunkOf(item.x + (item.model.sx >> 1), item.z + (item.model.sz >> 1))].push({
+      mesh,
+      offset: item.shared ? at(item.x, item.y, item.z) : [x0, 0, z0],
+    });
+  }
+  return {
+    chunks: parts.filter(list => list.length).map(list => mergeMeshes(list)),
+    occluders: occluderParts.filter(list => list.length).map(list => mergeMeshes(list)),
+  };
 }
 
 export interface CityMeshes {
@@ -99,23 +227,7 @@ export function buildCity(palette: Palette = cityPalette()): CityMeshes {
     ground.lower(building.x, building.z, building.width, building.depth);
   }
 
-  const shared = new Map<string, Placed>();
-  const instance = (key: string, make: () => VoxelModel, x: number, y: number, z: number) => {
-    let proto = shared.get(key);
-    if (!proto) {
-      const model = make();
-      proto = {
-        model,
-        x: 0,
-        y: 0,
-        z: 0,
-        shared: meshModel(model, { palette, voxelSize, skipBottom: true }),
-      };
-      shared.set(key, proto);
-    }
-    const { model } = proto;
-    placed.push({ model, shared: proto.shared, x: x - (model.sx >> 1), y, z: z - (model.sz >> 1) });
-  };
+  const instance = sharedPlacer(palette, placed);
 
   for (const [index, prop] of props.entries()) {
     const x = toVoxel(prop.x);
@@ -151,79 +263,15 @@ export function buildCity(palette: Palette = cityPalette()): CityMeshes {
   }
 
   placed.push(...cityWall(limit));
-  for (const block of outskirts(limit)) {
-    instance(block.key, block.make, block.x, 2, block.z);
-  }
-
-  // Spatial index of everything placed, for face culling and contact shadows between models.
-  const bucket = 32;
-  const buckets = cells / bucket;
-  const index: Placed[][] = Array.from({ length: buckets * buckets }, () => []);
-  for (const item of placed) {
-    const x0 = Math.max(0, Math.floor(item.x / bucket));
-    const z0 = Math.max(0, Math.floor(item.z / bucket));
-    const x1 = Math.min(buckets - 1, Math.floor((item.x + item.model.sx - 1) / bucket));
-    const z1 = Math.min(buckets - 1, Math.floor((item.z + item.model.sz - 1) / bucket));
-    for (let bz = z0; bz <= z1; bz++)
-      for (let bx = x0; bx <= x1; bx++) index[bx + bz * buckets].push(item);
-  }
-  const solid = (x: number, y: number, z: number): boolean => {
-    if (x < 0 || z < 0 || x >= cells || z >= cells || y < 0) return false;
-    if (y < ground.height[x + z * cells]) return true;
-    for (const item of index[Math.floor(x / bucket) + Math.floor(z / bucket) * buckets]) {
-      if (item.model.get(x - item.x, y - item.y, z - item.z)) return true;
-    }
-    return false;
-  };
-
-  const chunks = cells / chunk;
-  type Part = { mesh: MeshData; offset?: [number, number, number] };
-  const parts: Part[][] = Array.from({ length: chunks * chunks }, () => []);
-  const occluderParts: Part[][] = Array.from({ length: chunks * chunks }, () => []);
-  const chunkOf = (x: number, z: number) =>
-    Math.min(chunks - 1, Math.max(0, Math.floor(x / chunk))) +
-    Math.min(chunks - 1, Math.max(0, Math.floor(z / chunk))) * chunks;
-  const at = (x: number, y: number, z: number): [number, number, number] => [
-    x * voxelSize - worldHalf,
-    y * voxelSize,
-    z * voxelSize - worldHalf,
-  ];
-
-  for (let tz = 0; tz < cells; tz += tile) {
-    for (let tx = 0; tx < cells; tx += tile) {
-      const model = ground.tile(tx, tz);
-      parts[chunkOf(tx, tz)].push({
-        mesh: meshModel(model, {
-          palette,
-          voxelSize,
-          origin: [tx, 0, tz],
-          outside: solid,
-          skipBottom: true,
-        }),
-        offset: [-worldHalf, 0, -worldHalf],
-      });
-    }
-  }
-  for (const item of placed) {
-    const mesh =
-      item.shared ??
-      meshModel(item.model, {
-        palette,
-        voxelSize,
-        origin: [item.x, item.y, item.z],
-        outside: solid,
-        skipBottom: true,
-      });
-    const into = item.occluder ? occluderParts : parts;
-    into[chunkOf(item.x + (item.model.sx >> 1), item.z + (item.model.sz >> 1))].push({
-      mesh,
-      offset: item.shared ? at(item.x, item.y, item.z) : [-worldHalf, 0, -worldHalf],
-    });
+  const from = limit + 4;
+  const world = { minX: -worldHalf, maxX: worldHalf, minZ: -worldHalf, maxZ: worldHalf };
+  const keepOut = { minX: -from, maxX: from, minZ: -from, maxZ: from };
+  for (const block of outskirts(keepOut, limit, -limit, world)) {
+    instance(block.key, block.make, toVoxel(block.x), 2, toVoxel(block.z));
   }
 
   return {
-    chunks: parts.filter(list => list.length).map(list => mergeMeshes(list)),
-    occluders: occluderParts.filter(list => list.length).map(list => mergeMeshes(list)),
+    ...meshScene(ground, placed, palette),
     groundTop: (x, z) => {
       const vx = toVoxel(x);
       const vz = toVoxel(z);
@@ -237,7 +285,11 @@ const isYard = (top: number) =>
   top === M.Gravel || top === M.GravelDark || top === M.Dirt || top === M.Scrap;
 
 /** The ground as columns: how high each one is and what its top is made of. */
-class Ground {
+class Ground implements SceneGround {
+  readonly sx = cells;
+  readonly sz = cells;
+  readonly x0 = -worldHalf;
+  readonly z0 = -worldHalf;
   readonly height = new Uint8Array(cells * cells);
   readonly top = new Uint8Array(cells * cells);
   private readonly bits = new Uint8Array(cells * cells);
@@ -312,10 +364,10 @@ class Ground {
     }
   }
 
-  tile(tx: number, tz: number): VoxelModel {
-    const model = new VoxelModel(tile, 3, tile);
-    for (let z = 0; z < tile; z++) {
-      for (let x = 0; x < tile; x++) {
+  tile(tx: number, tz: number, size: number): VoxelModel {
+    const model = new VoxelModel(size, 3, size);
+    for (let z = 0; z < size; z++) {
+      for (let x = 0; x < size; x++) {
         const i = tx + x + (tz + z) * cells;
         const h = this.height[i];
         const top = this.top[i];
@@ -488,30 +540,38 @@ function cityWall(limit: number): Placed[] {
 }
 
 /**
- * The city beyond the wall: dark blocks of every height — except to the south, where a
- * tall one would hide the district's last street from the camera. A few shapes, each
- * meshed once and placed many times. Positions are voxel centres.
+ * The city beyond a wall: dark blocks of every height — except to the south, where a
+ * tall one would hide the last stretch of street from the camera. A few shapes, each
+ * meshed once and placed many times. `keepOut` stays empty; south of `low` only sheds,
+ * north of `high` the tallest towers. Positions are the blocks' world centres.
  */
-function outskirts(limit: number): { key: string; make: () => VoxelModel; x: number; z: number }[] {
+export function outskirts(
+  keepOut: Zone,
+  low: number,
+  high: number,
+  extent: Zone
+): { key: string; make: () => VoxelModel; x: number; z: number }[] {
   const blocks: { key: string; make: () => VoxelModel; x: number; z: number }[] = [];
-  const from = limit + 4;
   const step = 14;
   const footprints = [
     [8, 10],
     [10, 12],
     [12, 8],
   ] as const;
-  for (let gz = -worldHalf; gz < worldHalf; gz += step) {
-    for (let gx = -worldHalf; gx < worldHalf; gx += step) {
+  for (let gz = extent.minZ; gz < extent.maxZ; gz += step) {
+    for (let gx = extent.minX; gx < extent.maxX; gx += step) {
       const [width, depth] = footprints[Math.floor(hash3(gx, 1, gz) * 3)];
       const x = gx + (step - width) / 2;
       const z = gz + (step - depth) / 2;
-      const inside = x + width > -from && x < from && z + depth > -from && z < from;
+      const inside =
+        x + width > keepOut.minX &&
+        x < keepOut.maxX &&
+        z + depth > keepOut.minZ &&
+        z < keepOut.maxZ;
       if (inside || hash3(gx, 3, gz) < 0.15) continue;
-      // South of the district: low sheds only; elsewhere towers, taller further north.
+      // South: low sheds only; elsewhere towers, taller further north.
       const pick = Math.floor(hash3(gx, 4, gz) * 3);
-      const height =
-        z > limit ? [3, 4, 5][pick] : z < -limit ? [18, 26, 34][pick] : [12, 16, 22][pick];
+      const height = z > low ? [3, 4, 5][pick] : z < high ? [18, 26, 34][pick] : [12, 16, 22][pick];
       const key = `outskirt${width}x${depth}x${height}`;
       blocks.push({
         key,
@@ -522,8 +582,8 @@ function outskirts(limit: number): { key: string; make: () => VoxelModel; x: num
             Math.round(depth / voxelSize),
             width * 7 + height
           ),
-        x: toVoxel(x + width / 2),
-        z: toVoxel(z + depth / 2),
+        x: x + width / 2,
+        z: z + depth / 2,
       });
     }
   }

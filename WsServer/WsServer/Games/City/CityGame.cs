@@ -63,10 +63,15 @@ public sealed class CitySession : ILiveSession
     private readonly float _holdSeconds;
     private readonly int _sendEvery;
     private readonly Func<uint, string> _nameOf;
+    private readonly Dictionary<CityRace, int> _sentRevision = new();
+    private readonly HashSet<CityRace> _resultsSent = new();
+    private readonly HashSet<uint> _audience = new();
+    private readonly Func<uint, bool> _inCity;
     private double _clock;
     private int _ticks;
 
     public CityWorld World { get; }
+    public CityStadium Stadium { get; }
 
     public CitySession(LiveContext context, GameServerOptions options, CityProgress progress)
     {
@@ -78,6 +83,11 @@ public sealed class CitySession : ILiveSession
         World = new CityWorld(options.CitySeed != 0 ? options.CitySeed : Random.Shared.Next());
         World.Notice = (driver, kind, amount, arg) =>
             _context.Send(driver.ClientId, CityWire.Notice(kind, amount, arg));
+        Stadium = new CityStadium(options.CitySeed != 0 ? options.CitySeed + 7 : Random.Shared.Next())
+        {
+            Notice = (connection, kind, amount, arg) => _context.Send(connection, CityWire.Notice(kind, amount, arg)),
+        };
+        _inCity = id => _viewers.ContainsKey(id) && Stadium.RaceOf(id) == null;
     }
 
     /// <summary>Players whose car waits for them (tests).</summary>
@@ -87,7 +97,9 @@ public sealed class CitySession : ILiveSession
     {
         switch (data[0])
         {
-            case CityWire.KeysMessage when data.Length == 2 && (data[1] & ~CityWire.KeyMask) == 0:
+            // In a race all 8 bits are keys (the weapons); in the city only the driving ones.
+            case CityWire.KeysMessage when data.Length == 2
+                && ((data[1] & ~CityWire.KeyMask) == 0 || Stadium.RaceOf(connectionId) != null):
                 if (_seats.TryGetValue(connectionId, out var seat))
                 {
                     seat.Keys = data[1];
@@ -100,7 +112,10 @@ public sealed class CitySession : ILiveSession
             case CityWire.ActionMessage when data.Length == 3:
                 if (_seats.TryGetValue(connectionId, out var actor))
                 {
-                    World.Act(actor.Driver, data[1], data[2]);
+                    if (data[1] >= CityAction.RaceEnter)
+                        RaceAction(connectionId, actor.Driver, data[1], data[2]);
+                    else if (!actor.Driver.Away)
+                        World.Act(actor.Driver, data[1], data[2]);
                     Flush();
                 }
                 break;
@@ -111,6 +126,8 @@ public sealed class CitySession : ILiveSession
     {
         if (!_viewers.Remove(connectionId, out var viewer))
             return;
+        // A race goes on without the player (a bot drives the car); the car in the city is held as usual.
+        Stadium.Leave(connectionId);
         if (!_seats.Remove(connectionId, out var seat))
         {
             Forget(viewer.Player);
@@ -158,15 +175,130 @@ public sealed class CitySession : ILiveSession
         if (World.Drivers.Count == 0)
             return; // asleep until somebody drives
 
-        foreach (var seat in _seats.Values)
-            seat.Driver.Keys = _clock - seat.LastInput <= KeysTimeoutSeconds ? seat.Keys : (byte)0;
+        foreach (var (id, seat) in _seats)
+        {
+            var keys = _clock - seat.LastInput <= KeysTimeoutSeconds ? seat.Keys : (byte)0;
+            if (seat.Driver.Away)
+                Stadium.RaceOf(id)?.SetKeys(id, keys);
+            else
+                seat.Driver.Keys = (byte)(keys & CityWire.KeyMask);
+        }
         World.Tick(dt);
+        var send = ++_ticks >= _sendEvery;
+        if (send)
+            _ticks = 0;
+        TickStadium(dt, send);
         Flush();
 
-        if (++_ticks < _sendEvery)
+        if (!send)
             return;
-        _ticks = 0;
-        _context.Frame(CityWire.Frame(World, _nameOf), _viewers.ContainsKey);
+        _context.Frame(CityWire.Frame(World, _nameOf), _inCity);
+    }
+
+    // ---- the stadium ------------------------------------------------------------------------
+
+    private void RaceAction(uint connectionId, CityDriver driver, byte action, byte arg)
+    {
+        var race = Stadium.RaceOf(connectionId);
+        switch (action)
+        {
+            case CityAction.RaceEnter:
+                if (race != null || driver.Away)
+                    return;
+                if (driver.Order != null)
+                {
+                    Tell(connectionId, CityNotice.RaceHasOrder, 0, driver.Order.Kind);
+                    return;
+                }
+                if (!CityWorld.AtStadium(driver))
+                {
+                    Tell(connectionId, CityNotice.NotAtStadium, 0, 0);
+                    return;
+                }
+                race = Stadium.Enter(connectionId, _context.NameOf(connectionId), driver.Profile, driver.Color);
+                if (race == null)
+                    return;
+                World.Park(driver);
+                _sentRevision.Remove(race);
+                break;
+            case CityAction.RaceLeave:
+                if (race == null)
+                    return;
+                Stadium.Leave(connectionId);
+                Back(connectionId, driver);
+                break;
+            case CityAction.RaceStartNow:
+                race?.StartNow(connectionId);
+                break;
+            case CityAction.BuyWeapon or CityAction.BuyArmor or CityAction.BuyAmmo:
+                // At the gate, or in the lobby before the start.
+                if (!(race is { Phase: RacePhase.Gathering } || CityWorld.AtStadium(driver)))
+                {
+                    Tell(connectionId, CityNotice.NotAtStadium, 0, 0);
+                    return;
+                }
+                var (kind, amount, what) = Stadium.Buy(driver.Profile, action, arg);
+                if (kind != 0)
+                    Tell(connectionId, kind, amount, what);
+                break;
+        }
+    }
+
+    private void Tell(uint connectionId, byte kind, int amount, byte arg) =>
+        _context.Send(connectionId, CityWire.Notice(kind, amount, arg));
+
+    /// <summary>A player's car is back in the city (the race over, or left): out of the stadium's gate.</summary>
+    private void Back(uint connectionId, CityDriver driver)
+    {
+        World.Unpark(driver);
+        _context.Send(connectionId, CityWire.RaceState(null));
+    }
+
+    private void TickStadium(float dt, bool send)
+    {
+        if (Stadium.Races.Count == 0)
+            return;
+        foreach (var released in Stadium.Tick(dt))
+            if (_seats.TryGetValue(released, out var seat))
+                Back(released, seat.Driver);
+        foreach (var race in Stadium.Races)
+        {
+            _audience.Clear();
+            foreach (var racer in race.Racers)
+                if (!racer.IsBot && !racer.Left && _viewers.ContainsKey(racer.Id))
+                    _audience.Add(racer.Id);
+            if (_audience.Count == 0)
+                continue;
+            if (!_sentRevision.TryGetValue(race, out var revision) || revision != race.Revision)
+            {
+                _sentRevision[race] = race.Revision;
+                var state = CityWire.RaceState(race);
+                foreach (var id in _audience)
+                    _context.Send(id, state);
+            }
+            if (race.Phase == RacePhase.Results && _resultsSent.Add(race))
+            {
+                var results = CityWire.RaceResults(race);
+                foreach (var id in _audience)
+                    _context.Send(id, results);
+            }
+            if (!send || race.Phase == RacePhase.Gathering)
+                continue;
+            foreach (var racer in race.Racers)
+                if (racer.Dirty && _audience.Contains(racer.Id))
+                {
+                    racer.Dirty = false;
+                    _context.Send(racer.Id, CityWire.RaceSelf(race, racer));
+                }
+            _context.Frame(CityWire.RaceFrame(race), _audience.Contains);
+        }
+        // Forget what was sent about races that are gone.
+        if (_sentRevision.Count > Stadium.Races.Count)
+            foreach (var gone in _sentRevision.Keys.Where(r => !Stadium.Races.Contains(r)).ToArray())
+            {
+                _sentRevision.Remove(gone);
+                _resultsSent.Remove(gone);
+            }
     }
 
     public void Dispose()
@@ -215,6 +347,9 @@ public sealed class CitySession : ILiveSession
     private void Seat(uint connectionId, Viewer viewer, CityDriver driver, uint from)
     {
         World.Rekey(from, connectionId);
+        // The player left the race when the connection went: the car comes back to the city.
+        if (driver.Away && Stadium.RaceOf(connectionId) == null)
+            World.Unpark(driver);
         driver.Dirty = true;
         _seats[connectionId] = new Driving { Driver = driver, LastInput = _clock };
         viewer.Watching = CityWire.WatchNone;

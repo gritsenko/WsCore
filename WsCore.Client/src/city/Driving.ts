@@ -105,13 +105,17 @@ export function stepCar(
   const handbrake = (keys & DriveKey.Handbrake) !== 0;
   const forwardMax = topSpeed(spec, damage);
   const reverseMax = Math.min(spec.reverseSpeed, forwardMax);
-  let target = throttle > 0 ? forwardMax : throttle < 0 ? -reverseMax : 0;
-  let acceleration = throttle === 0 ? carRules.coast : spec.acceleration;
+  const target = throttle > 0 ? forwardMax : throttle < 0 ? -reverseMax : 0;
+  const acceleration = throttle === 0 ? carRules.coast : spec.acceleration;
   if (handbrake) {
-    target = 0;
-    acceleration = carRules.handbrake.deceleration;
-  }
-  car.speed += clamp(target - car.speed, -acceleration * dt, acceleration * dt);
+    // The locked wheels scrub the whole motion, sideways included — the brake that also
+    // swings the tail round, not a way to slide on for ever.
+    const moving = velocity(car);
+    const scale =
+      moving > 0 ? Math.max(0, moving - carRules.handbrake.deceleration * dt) / moving : 0;
+    car.speed *= scale;
+    car.slip = (car.slip ?? 0) * scale;
+  } else car.speed += clamp(target - car.speed, -acceleration * dt, acceleration * dt);
   const grip = clamp(Math.abs(car.speed) / 5, throttle === 0 ? 0 : 0.3, 1);
   const turn = handbrake ? carRules.handbrake.turn : spec.turn;
   let turned = steer * turn * grip * Math.sign(car.speed) * dt;
@@ -307,6 +311,12 @@ export class PredictedCar {
     this.previous = { ...this.state };
     this.history = [{ ...this.state, step: 0, keys: 0 }];
     this.setCar(start.model, start.damage);
+  }
+
+  /** A spec of its own — the stadium's nitro: what the server drives with now. */
+  setSpec(spec: CarSpec, damage = 0): void {
+    this.spec = spec;
+    this.damage = damage;
   }
 
   /** Which car is driven and how damaged it is: what the server's physics uses. */

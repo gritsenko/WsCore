@@ -15,6 +15,8 @@ public sealed class CityDriver : CarBody
     public bool Dirty = true;
     internal uint HoldId;
     internal float Hold;
+    /// <summary>At the stadium: the car is out of the city (not driven, not solid, not in the frames).</summary>
+    public bool Away { get; internal set; }
 
     public byte Model => Profile.Selected;
     public byte Damage => Profile.Damage[Profile.Selected];
@@ -53,6 +55,18 @@ public sealed class CityWorld
     public CityOrders Orders { get; }
     public double TimeMs { get; private set; }
     public IReadOnlyCollection<CityDriver> Drivers => _drivers.Values;
+    /// <summary>Drivers in the city now (not away at the stadium).</summary>
+    public int Present
+    {
+        get
+        {
+            var n = 0;
+            foreach (var driver in _drivers.Values)
+                if (!driver.Away)
+                    n++;
+            return n;
+        }
+    }
 
     /// <summary>A one-off message for a driver: kind (<see cref="CityNotice"/>), amount, argument.</summary>
     public Action<CityDriver, byte, int, byte>? Notice;
@@ -126,15 +140,53 @@ public sealed class CityWorld
         Orders.Return(order);
     }
 
+    /// <summary>The car goes to the stadium: out of the city until <see cref="Unpark"/>.</summary>
+    public void Park(CityDriver driver)
+    {
+        Drop(driver);
+        driver.Away = true;
+        driver.Keys = 0;
+        driver.Speed = driver.Slip = 0;
+        driver.Dirty = true;
+    }
+
+    /// <summary>Back from the stadium: out of its gate, on the first free spot along the street.</summary>
+    public void Unpark(CityDriver driver)
+    {
+        if (!driver.Away)
+            return;
+        var (x, z, heading) = CityMap.StadiumExit;
+        driver.Away = false;
+        foreach (var offset in (ReadOnlySpan<float>)[0, -5, 5, -10, 10, -15, 15])
+        {
+            if (Penetration(x + offset, z, driver) > 0)
+                continue;
+            x += offset;
+            break;
+        }
+        driver.X = x;
+        driver.Z = z;
+        driver.Heading = heading;
+        driver.Speed = driver.Slip = 0;
+        driver.Keys = 0;
+        driver.Dirty = true;
+    }
+
+    public static bool AtStadium(CityDriver driver) =>
+        !driver.Away && CityMap.InStadiumZone(driver.X, driver.Z) && driver.Velocity < GarageSpeed;
+
     public void Tick(float dt)
     {
         foreach (var driver in _drivers.Values)
-            Drive(driver, dt);
+            if (!driver.Away)
+                Drive(driver, dt);
 
         _bodies.Clear();
         _obstacles.Clear();
         foreach (var driver in _drivers.Values)
         {
+            if (driver.Away)
+                continue;
             _bodies.Add(driver);
             _obstacles.Add(new CityObstacle(driver.X, driver.Z, CityMap.CarRadius));
         }
@@ -145,7 +197,8 @@ public sealed class CityWorld
 
         Orders.Tick(TimeMs, _drivers.Count);
         foreach (var driver in _drivers.Values)
-            Serve(driver, dt);
+            if (!driver.Away)
+                Serve(driver, dt);
         TimeMs += dt * 1000d;
     }
 
@@ -371,7 +424,7 @@ public sealed class CityWorld
     {
         var depth = CityMap.Penetration(x, z);
         foreach (var other in _drivers.Values)
-            if (other != self)
+            if (other != self && !other.Away)
                 depth = MathF.Max(depth, Overlap(x, z, other.X, other.Z));
         var traffic = Traffic.Cars;
         for (var i = 0; i < traffic.Count; i++)
