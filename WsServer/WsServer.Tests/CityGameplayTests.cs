@@ -1,21 +1,11 @@
-using System.Text.Json;
-using Game.ServerLogic.Games.Events;
-using Game.ServerLogic.Games.Requests;
-using Game.ServerLogic.Presence.Events;
-using Game.ServerLogic.Presence.Requests;
-using Game.ServerLogic.Account.Events;
-using Game.ServerLogic.Account.Requests;
-using Game.ServerLogic.Rooms.Events;
-using Game.ServerLogic.Rooms.Requests;
 using WsServer.Games;
-using WsServer.Sessions;
 
 namespace WsServer.Tests;
 
 /// <summary>
 /// Voxel City's gameplay: the shared driving step, damage, orders and their pay, the garage,
-/// traffic and pedestrians (stepped directly, with a fixed seed), and what the pages are
-/// sent and what is kept (on the real server).
+/// traffic and pedestrians (stepped directly, with a fixed seed). The live channel's side is
+/// in <see cref="CityGameTests"/>.
 /// </summary>
 public class CityGameplayTests
 {
@@ -30,7 +20,6 @@ public class CityGameplayTests
         var notices = new List<Told>();
         world.Notice = (_, kind, amount, arg) => notices.Add(new Told(kind, amount, arg));
         var driver = world.Spawn(1, new CityProfile())!;
-        driver.Plays = true;
         return (world, driver, notices);
     }
 
@@ -201,7 +190,7 @@ public class CityGameplayTests
         Crash(world, driver, 20);
         // 20 + one step of acceleration = 20.76 → floor(14.76 × 1.2) = 17 %.
         Assert.Equal(17, driver.Damage);
-        Assert.Contains(new Told(CityNoticeEvent.Crash, 17, 0), notices);
+        Assert.Contains(new Told(CityNotice.Crash, 17, 0), notices);
         Assert.Equal(85, order.Quality);
         Assert.Equal(0, driver.Profile.Streak);
 
@@ -229,7 +218,7 @@ public class CityGameplayTests
         driver.Profile.Damage[0] = 90;
         Crash(world, driver, 31);
         Assert.Equal(100, driver.Damage);
-        Assert.Contains(notices, n => n.Kind == CityNoticeEvent.Wrecked);
+        Assert.Contains(notices, n => n.Kind == CityNotice.Wrecked);
 
         (driver.X, driver.Z, driver.Heading, driver.Speed, driver.Keys) = (-40, 3, MathF.PI / 2, 0, 1);
         Run(world, 2);
@@ -248,46 +237,15 @@ public class CityGameplayTests
         driver.Profile.Damage[0] = 99;
         Crash(world, driver, 31);
         Assert.Equal(100, driver.Damage);
-        Assert.Equal(new Told(CityNoticeEvent.Wrecked, 0, 0), Assert.Single(notices));
+        Assert.Equal(new Told(CityNotice.Wrecked, 0, 0), Assert.Single(notices));
         Assert.Equal((100, false, 3), (order.Quality, order.Damaged, driver.Profile.Streak));
 
         // 95 %: 5 are left to take, and that is what the driver is told.
         driver.Profile.Damage[0] = 95;
         notices.Clear();
         Crash(world, driver, 31);
-        Assert.Equal([new Told(CityNoticeEvent.Crash, 5, 0), new Told(CityNoticeEvent.Wrecked, 0, 0)], notices);
+        Assert.Equal([new Told(CityNotice.Crash, 5, 0), new Told(CityNotice.Wrecked, 0, 0)], notices);
         Assert.Equal((90, 0), (order.Quality, driver.Profile.Streak));
-    }
-
-    [Fact]
-    public void A_page_from_before_the_gameplay_drives_the_undamaged_taxi_whatever_the_user_owns()
-    {
-        // It predicts the taxi and its snapshots carry no model: the server must step the same car.
-        var (world, driver, notices) = NewWorld();
-        driver.Plays = false;
-        (driver.Profile.Owned, driver.Profile.Selected) = (5, 2);
-        driver.Profile.Damage[2] = 50;
-        Assert.Equal((0, 0), (driver.Model, driver.Damage));
-
-        var taxi = new CarBody { X = -40, Z = 3, Heading = MathF.PI / 2 };
-        (driver.X, driver.Z, driver.Heading, driver.Speed, driver.Keys) = (-40, 3, MathF.PI / 2, 0, 1);
-        for (var i = 0; i < 60; i++)
-        {
-            world.Tick(Dt);
-            CityPhysics.Step(taxi, 1, Dt, Cars, Cars[0], 0, CityMap.Penetration);
-            Assert.Equal((taxi.X, taxi.Z, taxi.Speed), (driver.X, driver.Z, driver.Speed));
-        }
-        Assert.Equal(31, driver.Speed, 3); // not the sports car's 38 × 0.8
-
-        // Nothing breaks, nothing is taken, nobody is told.
-        Crash(world, driver, 31);
-        var order = world.Orders.Free[0];
-        Park(driver, order.X, order.Z);
-        Run(world, 1);
-        Assert.Null(driver.Order);
-        Assert.Equal(50, driver.Profile.Damage[2]);
-        Assert.Equal(0, driver.Profile.Damage[0]);
-        Assert.Empty(notices);
     }
 
     // ---- orders ---------------------------------------------------------------------------
@@ -379,7 +337,7 @@ public class CityGameplayTests
         // Cancelled before the replacement came: the replacement is called off.
         var order = Take(world, driver);
         Assert.Equal(target - 1, world.Orders.Free.Count);
-        world.Act(driver, CityActionRequest.CancelOrder, 0);
+        world.Act(driver, CityAction.CancelOrder, 0);
         Assert.Equal(target, world.Orders.Free.Count);
         Park(driver, -39, 45);
         Run(world, 12);
@@ -406,7 +364,7 @@ public class CityGameplayTests
         // Cancelled after the replacement came: the pool is full, the returned order stays, the newest goes.
         Run(world, 9);
         Assert.Equal(target, world.Orders.Free.Count);
-        world.Act(driver, CityActionRequest.CancelOrder, 0);
+        world.Act(driver, CityAction.CancelOrder, 0);
         Assert.Equal(target, world.Orders.Free.Count);
         Assert.Contains(order, world.Orders.Free);
         Assert.Equal(target, world.Orders.Free.Select(o => o.Id).Distinct().Count());
@@ -435,14 +393,14 @@ public class CityGameplayTests
         var (world, driver, notices) = NewWorld();
         var order = Take(world, driver);
         Assert.DoesNotContain(order, world.Orders.Free);
-        Assert.Contains(new Told(CityNoticeEvent.OrderTaken, order.Reward, order.Kind), notices);
+        Assert.Contains(new Told(CityNotice.OrderTaken, order.Reward, order.Kind), notices);
 
         Deliver(world, driver);
         var paid = (int)Math.Round(order.Fare * 1.3, MidpointRounding.AwayFromZero);
         Assert.Equal(paid, driver.Profile.Money);
         Assert.Equal(paid, driver.Profile.Earned);
         Assert.Equal((1, 1), (driver.Profile.Deliveries, driver.Profile.Streak));
-        Assert.Contains(new Told(CityNoticeEvent.Delivered, paid, (byte)(order.Kind | CityNoticeEvent.TipFlag)), notices);
+        Assert.Contains(new Told(CityNotice.Delivered, paid, (byte)(order.Kind | CityNotice.TipFlag)), notices);
 
         // The next clean one pays 5 % more.
         var second = Take(world, driver);
@@ -466,7 +424,7 @@ public class CityGameplayTests
         Deliver(world, driver);
         var late = (int)Math.Round(order.Fare * 0.5, MidpointRounding.AwayFromZero);
         Assert.Equal(late, driver.Profile.Money);
-        Assert.Contains(new Told(CityNoticeEvent.DeliveredLate, late, CityOrder.Passenger), notices);
+        Assert.Contains(new Told(CityNotice.DeliveredLate, late, CityOrder.Passenger), notices);
         Assert.Equal(1, driver.Profile.Streak); // late, but nobody was hurt
 
         var hit = Take(world, driver, CityOrder.Passenger);
@@ -519,10 +477,10 @@ public class CityGameplayTests
     {
         var (world, driver, notices) = NewWorld();
         var order = Take(world, driver);
-        world.Act(driver, CityActionRequest.CancelOrder, 0);
+        world.Act(driver, CityAction.CancelOrder, 0);
         Assert.Null(driver.Order);
         Assert.Contains(order, world.Orders.Free);
-        Assert.Contains(notices, n => n.Kind == CityNoticeEvent.OrderCancelled);
+        Assert.Contains(notices, n => n.Kind == CityNotice.OrderCancelled);
         Assert.Equal(world.TimeMs + CityWorld.CancelCooldownMs, driver.CooldownUntilMs);
         Assert.Equal(0, driver.Profile.Money);
 
@@ -542,19 +500,19 @@ public class CityGameplayTests
         driver.Profile.Money = 5000;
         // The first bay is left of the zone.
         Assert.False(CityWorld.InGarage(driver));
-        foreach (var action in new[] { CityActionRequest.Buy, CityActionRequest.Select, CityActionRequest.Repair })
+        foreach (var action in new[] { CityAction.Buy, CityAction.Select, CityAction.Repair })
             world.Act(driver, action, 1);
-        Assert.Equal(3, notices.Count(n => n.Kind == CityNoticeEvent.NotInGarage));
+        Assert.Equal(3, notices.Count(n => n.Kind == CityNotice.NotInGarage));
         Assert.Equal((5000, 1), (driver.Profile.Money, driver.Profile.Owned));
 
         // Inside, but rolling.
         notices.Clear();
         (driver.X, driver.Z, driver.Speed) = (-16, 44, 2);
-        world.Act(driver, CityActionRequest.Buy, 1);
-        Assert.Equal(CityNoticeEvent.NotInGarage, Assert.Single(notices).Kind);
+        world.Act(driver, CityAction.Buy, 1);
+        Assert.Equal(CityNotice.NotInGarage, Assert.Single(notices).Kind);
 
         driver.Speed = 0;
-        world.Act(driver, CityActionRequest.Buy, 1);
+        world.Act(driver, CityAction.Buy, 1);
         Assert.Equal(3, driver.Profile.Owned);
     }
 
@@ -566,32 +524,32 @@ public class CityGameplayTests
         Park(driver, -16, 44);
         notices.Clear();
 
-        world.Act(driver, CityActionRequest.Buy, 1);
-        Assert.Equal(new Told(CityNoticeEvent.NotEnoughMoney, 800, 1), Assert.Single(notices));
-        world.Act(driver, CityActionRequest.Select, 1); // not owned: nothing
+        world.Act(driver, CityAction.Buy, 1);
+        Assert.Equal(new Told(CityNotice.NotEnoughMoney, 800, 1), Assert.Single(notices));
+        world.Act(driver, CityAction.Select, 1); // not owned: nothing
         Assert.Equal(0, driver.Model);
 
         driver.Profile.Money = 1000;
-        world.Act(driver, CityActionRequest.Buy, 1);
-        Assert.Contains(new Told(CityNoticeEvent.Bought, 800, 1), notices);
+        world.Act(driver, CityAction.Buy, 1);
+        Assert.Contains(new Told(CityNotice.Bought, 800, 1), notices);
         Assert.Equal((200, 3, 0), (driver.Profile.Money, driver.Profile.Owned, driver.Model));
-        world.Act(driver, CityActionRequest.Buy, 1); // owned already: not charged twice
+        world.Act(driver, CityAction.Buy, 1); // owned already: not charged twice
         Assert.Equal(200, driver.Profile.Money);
-        world.Act(driver, CityActionRequest.Buy, 9); // no such car
+        world.Act(driver, CityAction.Buy, 9); // no such car
         Assert.Equal(3, driver.Profile.Owned);
 
         var (x, z) = (driver.X, driver.Z);
-        world.Act(driver, CityActionRequest.Select, 1);
-        Assert.Contains(new Told(CityNoticeEvent.Selected, 0, 1), notices);
+        world.Act(driver, CityAction.Select, 1);
+        Assert.Contains(new Told(CityNotice.Selected, 0, 1), notices);
         Assert.Equal((1, x, z), (driver.Model, driver.X, driver.Z));
         Assert.Same(order, driver.Order);
 
         // Each car has its own damage.
         driver.Profile.Damage[1] = 30;
         Assert.Equal(30, driver.Damage);
-        world.Act(driver, CityActionRequest.Select, 0);
+        world.Act(driver, CityAction.Select, 0);
         Assert.Equal(0, driver.Damage);
-        world.Act(driver, CityActionRequest.Select, 1);
+        world.Act(driver, CityAction.Select, 1);
 
         // The parcel was picked up by the taxi: arriving in the van does not make it a van's fare.
         Assert.Equal(order.Reward, CityOrders.PayNow(order, 0));
@@ -612,41 +570,41 @@ public class CityGameplayTests
         var (world, driver, notices) = NewWorld();
         var profile = driver.Profile;
         Park(driver, -16, 44);
-        world.Act(driver, CityActionRequest.Repair, 0); // nothing to repair
+        world.Act(driver, CityAction.Repair, 0); // nothing to repair
         Assert.Empty(notices);
 
         // The whole of it.
         (profile.Money, profile.Damage[0]) = (200, 40);
-        world.Act(driver, CityActionRequest.Repair, 0);
+        world.Act(driver, CityAction.Repair, 0);
         Assert.Equal((80, 0), (profile.Money, driver.Damage));
-        Assert.Equal(new Told(CityNoticeEvent.Repaired, 120, 0), Assert.Single(notices));
+        Assert.Equal(new Told(CityNotice.Repaired, 120, 0), Assert.Single(notices));
 
         // A part: 50 ₽ is 16 % of a taxi.
         notices.Clear();
         (profile.Money, profile.Damage[0]) = (50, 40);
-        world.Act(driver, CityActionRequest.Repair, 0);
+        world.Act(driver, CityAction.Repair, 0);
         Assert.Equal((2, 24), (profile.Money, driver.Damage));
-        Assert.Equal(new Told(CityNoticeEvent.Repaired, 48, 0), Assert.Single(notices));
+        Assert.Equal(new Told(CityNotice.Repaired, 48, 0), Assert.Single(notices));
 
         // Nothing: the taxi is not below the insured half.
         notices.Clear();
-        world.Act(driver, CityActionRequest.Repair, 0);
+        world.Act(driver, CityAction.Repair, 0);
         Assert.Equal((2, 24), (profile.Money, driver.Damage));
-        Assert.Equal(new Told(CityNoticeEvent.NotEnoughMoney, 72, 0), Assert.Single(notices));
+        Assert.Equal(new Told(CityNotice.NotEnoughMoney, 72, 0), Assert.Single(notices));
 
         // A broke driver's taxi: what the money covers, then free down to 50 %.
         notices.Clear();
         (profile.Money, profile.Damage[0]) = (10, 100);
-        world.Act(driver, CityActionRequest.Repair, 0);
+        world.Act(driver, CityAction.Repair, 0);
         Assert.Equal((1, 50), (profile.Money, driver.Damage));
-        Assert.Equal([new Told(CityNoticeEvent.Repaired, 9, 0), new Told(CityNoticeEvent.FreeRepair, 47, 0)], notices);
+        Assert.Equal([new Told(CityNotice.Repaired, 9, 0), new Told(CityNotice.FreeRepair, 47, 0)], notices);
 
         // No insurance for the sports car (6 ₽ a percent).
         notices.Clear();
         (profile.Owned, profile.Selected, profile.Money, profile.Damage[2]) = (5, 2, 5, 80);
-        world.Act(driver, CityActionRequest.Repair, 0);
+        world.Act(driver, CityAction.Repair, 0);
         Assert.Equal((5, 80), (profile.Money, driver.Damage));
-        Assert.Equal(new Told(CityNoticeEvent.NotEnoughMoney, 480, 2), Assert.Single(notices));
+        Assert.Equal(new Told(CityNotice.NotEnoughMoney, 480, 2), Assert.Single(notices));
     }
 
     // ---- pedestrians ------------------------------------------------------------------------
@@ -738,7 +696,7 @@ public class CityGameplayTests
             RaceOver();
         Assert.Equal(CityWalkers.Down, walker.State);
         Assert.Equal(20, driver.Profile.Money);
-        Assert.Equal(new Told(CityNoticeEvent.PedestrianFine, 50, 0), Assert.Single(notices));
+        Assert.Equal(new Told(CityNotice.PedestrianFine, 50, 0), Assert.Single(notices));
         Assert.Equal(90, order.Quality); // the passenger saw it
 
         // They get up; the next fall is a new fine — as much of it as there is money.
@@ -748,7 +706,7 @@ public class CityGameplayTests
         for (var i = 0; i < 5; i++)
             RaceOver();
         Assert.Equal(0, driver.Profile.Money);
-        Assert.Equal(new Told(CityNoticeEvent.PedestrianFine, 20, 0), notices[^1]);
+        Assert.Equal(new Told(CityNotice.PedestrianFine, 20, 0), notices[^1]);
     }
 
     // ---- traffic ----------------------------------------------------------------------------
@@ -856,345 +814,5 @@ public class CityGameplayTests
         npc.Ghost = true;
         Assert.True(world.Penetration(npc.X + 0.01f, npc.Z, driver) <= 0 ||
                     world.Traffic.Cars.Skip(1).Any(o => MathF.Abs(o.X - npc.X) + MathF.Abs(o.Z - npc.Z) < 4));
-    }
-
-    // ---- on the real server -----------------------------------------------------------------
-
-    private const byte Timed = 32, Frames = 64;
-
-    private static ServerHarness NewHarness(string? db = null) => new(o =>
-    {
-        o.AdminLogins = ["boss"];
-        o.GamesOrigin = "https://play.example";
-        o.LeaderboardWriteCooldownSeconds = 0;
-        o.CitySeed = 7;
-        if (db != null)
-            o.ChatDatabasePath = db;
-    });
-
-    private static async Task<(RecordingConnection Conn, uint UserId)> Join(ServerHarness h, string name, string? login = null)
-    {
-        var conn = await h.Connect();
-        await h.Request(conn, new IdentifyRequest { UserKey = $"{name.ToLowerInvariant()}-key-0123456789abcdef", Name = name });
-        var userId = h.Events<PresenceSnapshotEvent>(conn).Single().YourUserId;
-        if (login != null)
-        {
-            await h.Request(conn, new ClaimAccountRequest { Login = login, Password = "correct horse" });
-            await TestSupport.WaitUntil(() => h.Events<AccountResultEvent>(conn).Any(e => e.Success));
-        }
-        return (conn, userId);
-    }
-
-    private static Task<GameView> CityGame(ServerHarness h, uint adminId) => h.Server.RunOnTickAsync(() =>
-    {
-        var catalog = h.Service<GameCatalog>();
-        var admin = h.Service<UserDirectory>().FindById(adminId)!;
-        var game = catalog.Create(admin, new GameFields(Title: "Voxel City", Slug: CityDriving.Slug));
-        var (release, _) = catalog.ReserveRelease(admin, game.Id);
-        catalog.CommitRelease(admin, game.Id, release, new UnpackedBuild("index.html", 1, 1, []), null, null);
-        return catalog.SetPublic(admin, game.Id, true);
-    });
-
-    private static async Task Enter(ServerHarness h, RecordingConnection conn, GameView game, byte keys)
-    {
-        await h.Request(conn, new JoinRoomRequest(game.RoomId));
-        Assert.Contains(h.Events<JoinRoomResultEvent>(conn), e => e.RoomId == game.RoomId && e.Success);
-        await h.Request(conn, new CityDriveRequest { GameId = game.Id, Keys = keys });
-    }
-
-    private static Task OnTick(ServerHarness h, Action<CityWorld> action) => h.Server.RunOnTickAsync(() =>
-    {
-        action(h.Service<CityDriving>().World!);
-        return true;
-    });
-
-    /// <summary>Takes the first free order and delivers it by putting the car where it has to stand.</summary>
-    private static async Task<CityNoticeEvent> TakeAndDeliver(ServerHarness h, RecordingConnection conn)
-    {
-        await OnTick(h, world =>
-        {
-            var driver = world.Find(conn.Id)!;
-            var order = world.Orders.Free[0];
-            (driver.X, driver.Z, driver.Speed) = (order.X, order.Z, 0);
-        });
-        await h.WaitFor<CityNoticeEvent>(conn, e => e.Kind == CityNoticeEvent.OrderTaken);
-        await OnTick(h, world =>
-        {
-            var driver = world.Find(conn.Id)!;
-            (driver.X, driver.Z, driver.Speed) = (driver.Order!.ToX, driver.Order.ToZ, 0);
-        });
-        var delivered = await h.WaitFor<CityNoticeEvent>(conn, e => e.Kind == CityNoticeEvent.Delivered);
-        // Away from the spot, or the car standing there takes the next order.
-        await OnTick(h, world =>
-        {
-            var driver = world.Find(conn.Id)!;
-            (driver.X, driver.Z) = (-39, 50);
-        });
-        return delivered;
-    }
-
-    [Fact]
-    public async Task Frames_go_only_to_pages_that_asked_and_the_flag_sticks()
-    {
-        await using var h = NewHarness();
-        var (_, bossId) = await Join(h, "Boss", "boss");
-        var game = await CityGame(h, bossId);
-        var old = await h.Connect();
-        var page = await h.Connect();
-        var bare = await h.Connect();
-        var watcher = await h.Connect();
-
-        await Enter(h, old, game, Timed);
-        // The page probes with 64 next to its usual request, and goes on without it.
-        await Enter(h, page, game, Timed | Frames);
-        await h.Request(page, new CityDriveRequest { GameId = game.Id, Keys = Timed });
-        await Enter(h, bare, game, Frames); // 64 alone is fine too
-        await h.Request(watcher, new JoinRoomRequest(game.RoomId));
-
-        page.Clear();
-        old.Clear();
-        var frame = await h.WaitFor<CityFrameEvent>(page, e => e.Cars.Count == 3 && e.Orders.Count > 0);
-        await h.WaitFor<CityFrameEvent>(bare);
-        var timed = await h.WaitFor<CityTimedSnapshotEvent>(old, e => e.Cars.Count == 3);
-        await h.WaitFor<CitySnapshotEvent>(watcher, e => e.Cars.Count == 3);
-        await h.Request(page, new CityDriveRequest { GameId = game.Id, Keys = Timed | 1 });
-        await h.Settle();
-
-        Assert.Empty(h.Events<CityTimedSnapshotEvent>(page));
-        Assert.Empty(h.Events<CitySnapshotEvent>(page));
-        Assert.Empty(h.Events<CityTimedSnapshotEvent>(bare));
-        Assert.Empty(h.Events<CityFrameEvent>(old));
-        Assert.Empty(h.Events<CityFrameEvent>(watcher));
-
-        Assert.Equal(game.Id, frame.GameId);
-        Assert.Equal(game.Id, timed.GameId);
-        Assert.Equal(CityTraffic.DefaultCount, frame.Traffic.Count);
-        Assert.Equal(CityWalkers.DefaultCount, frame.Walkers.Count(w => w.State != CityWalkers.WaitingForTaxi));
-        // 4 + 2 per driver (the first six at once, the rest a few seconds apart); somebody
-        // waits for a taxi at every passenger order.
-        Assert.InRange(frame.Orders.Count, 6, 10);
-        Assert.Equal(frame.Orders.Count(o => o.Kind == CityOrder.Passenger),
-            frame.Walkers.Count(w => w.State == CityWalkers.WaitingForTaxi));
-        Assert.All(frame.Walkers.Where(w => w.State == CityWalkers.WaitingForTaxi),
-            w => Assert.Contains(frame.Orders, o => (o.X, o.Z) == (w.X, w.Z)));
-        Assert.Equal(frame.Walkers.Count, frame.Walkers.Select(w => w.Id).Distinct().Count());
-        var mine = frame.Cars.Single(c => c.ClientId == page.Id);
-        Assert.Equal((0, 0, 0), (mine.Model, mine.Damage, mine.Cargo));
-        Assert.Equal(3, frame.Cars.Select(c => c.Color).Distinct().Count());
-
-        // A pressed key reaches the car, and the frames keep the server's clock.
-        var moving = await h.WaitFor<CityFrameEvent>(page, e => e.Cars.Any(c => c.ClientId == page.Id && c.Speed > 0));
-        Assert.True(moving.ServerTimeMs > frame.ServerTimeMs);
-
-        // A page that plays is told its own state once; one from before the gameplay gets
-        // nothing it does not know.
-        Assert.Empty(h.Events<CityProfileEvent>(old));
-        await h.Request(old, new CityActionRequest { GameId = game.Id, Action = CityActionRequest.Buy, Arg = 1 });
-        Assert.Empty(h.Events<CityNoticeEvent>(old));
-        var profile = Assert.Single(h.Events<CityProfileEvent>(bare));
-        Assert.Equal((0, 1, 0, false), (profile.Money, profile.OwnedCars, profile.SelectedCar, profile.Saved));
-        Assert.Equal(new byte[] { 0, 0, 0 }, profile.Damage);
-        Assert.Equal(100, profile.Quality);
-
-        // Unknown bits are still refused: nothing spawns for them.
-        var odd = await h.Connect();
-        await Enter(h, odd, game, 128 | Frames);
-        await h.Settle();
-        Assert.Empty(h.Events<CityFrameEvent>(odd));
-        var last = h.Events<CityFrameEvent>(page)[^1];
-        Assert.Equal(3, last.Cars.Count);
-    }
-
-    [Fact]
-    public async Task A_taken_order_leaves_everybodys_frames_and_the_garage_answers_over_the_socket()
-    {
-        await using var h = NewHarness();
-        var (_, bossId) = await Join(h, "Boss", "boss");
-        var game = await CityGame(h, bossId);
-        var a = await h.Connect();
-        var b = await h.Connect();
-        await Enter(h, a, game, Timed | Frames);
-        await Enter(h, b, game, Timed | Frames);
-        var before = await h.WaitFor<CityFrameEvent>(b, e => e.Orders.Count > 0);
-        var orderId = before.Orders[0].Id;
-
-        await OnTick(h, world =>
-        {
-            var driver = world.Find(a.Id)!;
-            var order = world.Orders.Free.Single(o => o.Id == orderId);
-            (driver.X, driver.Z, driver.Speed) = (order.X, order.Z, 0);
-        });
-        var taken = await h.WaitFor<CityNoticeEvent>(a, e => e.Kind == CityNoticeEvent.OrderTaken);
-        Assert.Equal((game.Id, before.Orders[0].Reward, before.Orders[0].Kind), (taken.GameId, taken.Amount, taken.Arg));
-        var carrying = await h.WaitFor<CityProfileEvent>(a, e => e.OrderId == orderId);
-        Assert.Equal(before.Orders[0].Kind, carrying.OrderKind);
-        Assert.Equal(before.Orders[0].Reward, carrying.OrderReward);
-        Assert.True(carrying.OrderDeadlineMs > carrying.OrderTipMs && carrying.OrderTipMs > 0);
-
-        b.Clear();
-        a.Clear();
-        var after = await h.WaitFor<CityFrameEvent>(b);
-        Assert.DoesNotContain(after.Orders, o => o.Id == orderId);
-        Assert.DoesNotContain(after.Walkers, w => w.Id == 1000 + orderId);
-        Assert.Equal(before.Orders[0].Kind, after.Cars.Single(c => c.ClientId == a.Id).Cargo);
-        Assert.Empty(h.Events<CityNoticeEvent>(b));
-        var frameOfA = await h.WaitFor<CityFrameEvent>(a);
-        Assert.DoesNotContain(frameOfA.Orders, o => o.Id == orderId);
-
-        // Cancelling over the socket: back in the pool, 10 s before the next one.
-        await h.Request(a, new CityActionRequest { GameId = game.Id, Action = CityActionRequest.CancelOrder });
-        var cancelled = await h.WaitFor<CityProfileEvent>(a, e => e.OrderId == 0);
-        Assert.True(cancelled.CooldownUntilMs > 0);
-        Assert.Contains(h.Events<CityNoticeEvent>(a), e => e.Kind == CityNoticeEvent.OrderCancelled);
-        b.Clear();
-        Assert.Contains((await h.WaitFor<CityFrameEvent>(b)).Orders, o => o.Id == orderId);
-
-        // The garage: refused where the car stands now, done in the zone.
-        await h.Request(a, new CityActionRequest { GameId = game.Id, Action = CityActionRequest.Buy, Arg = 1 });
-        Assert.Contains(h.Events<CityNoticeEvent>(a), e => e.Kind == CityNoticeEvent.NotInGarage);
-        await OnTick(h, world =>
-        {
-            var driver = world.Find(a.Id)!;
-            (driver.X, driver.Z, driver.Speed) = (-16, 44, 0);
-            driver.Profile.Money = 900;
-        });
-        await h.Request(a, new CityActionRequest { GameId = game.Id, Action = CityActionRequest.Buy, Arg = 1 });
-        await h.Request(a, new CityActionRequest { GameId = game.Id, Action = CityActionRequest.Select, Arg = 1 });
-        var owner = await h.WaitFor<CityProfileEvent>(a, e => e.SelectedCar == 1);
-        Assert.Equal((100, 3), (owner.Money, owner.OwnedCars));
-        Assert.Equal(1, (await h.WaitFor<CityFrameEvent>(b, e => e.Cars.Any(c => c.ClientId == a.Id && c.Model == 1))).Cars.Count(c => c.Model == 1));
-
-        // Somebody who does not drive (or names another game) is not answered.
-        var stranger = await h.Connect();
-        await h.Request(stranger, new CityActionRequest { GameId = game.Id, Action = CityActionRequest.Repair });
-        await h.Request(b, new CityActionRequest { GameId = "nope", Action = CityActionRequest.Repair });
-        Assert.Empty(h.Events<CityNoticeEvent>(stranger));
-        Assert.Empty(h.Events<CityNoticeEvent>(b));
-    }
-
-    [Fact]
-    public async Task Progress_is_the_users_kept_across_connections_and_a_restart_and_feeds_the_leaderboard()
-    {
-        using var db = new TempDatabase();
-        string gameId;
-        uint aliceId;
-        int earned;
-        await using (var h = NewHarness(db.Path))
-        {
-            var (_, bossId) = await Join(h, "Boss", "boss");
-            var game = await CityGame(h, bossId);
-            gameId = game.Id;
-            var (alice, id) = await Join(h, "Alice");
-            aliceId = id;
-            await Enter(h, alice, game, Timed | Frames);
-            Assert.True((await h.WaitFor<CityProfileEvent>(alice)).Saved);
-
-            var delivered = await TakeAndDeliver(h, alice);
-            earned = delivered.Amount;
-            var firstEarned = earned;
-            Assert.True(earned > 0);
-            var paid = await h.WaitFor<CityProfileEvent>(alice, e => e.Deliveries == 1);
-            Assert.Equal((earned, 1, 0u), (paid.Money, (int)paid.Streak, paid.OrderId));
-
-            // One car per user: the same user's second tab watches — frames and the progress, no car.
-            var (second, _) = await Join(h, "Alice");
-            await Enter(h, second, game, Timed | Frames);
-            var watching = await h.WaitFor<CityProfileEvent>(second);
-            Assert.Equal((earned, true, 0u), (watching.Money, watching.Saved, watching.OrderId));
-            var seen = await h.WaitFor<CityFrameEvent>(second);
-            Assert.Equal(alice.Id, Assert.Single(seen.Cars).ClientId);
-            await OnTick(h, world =>
-            {
-                Assert.Null(world.Find(second.Id));
-                var profile = world.Find(alice.Id)!.Profile;
-                Assert.Same(h.Service<CityProgress>().Of(aliceId), profile);
-                profile.Damage[0] = 20;
-                profile.Revision++;
-            });
-            // What happens to the car is seen in both tabs.
-            Assert.Equal(20, (await h.WaitFor<CityProfileEvent>(alice, e => e.Damage[0] == 20)).Damage[0]);
-            Assert.Equal(20, (await h.WaitFor<CityProfileEvent>(second, e => e.Damage[0] == 20)).Damage[0]);
-            // The watcher cannot act for the driver.
-            await h.Request(second, new CityActionRequest { GameId = game.Id, Action = CityActionRequest.Repair });
-            Assert.Empty(h.Events<CityNoticeEvent>(second));
-
-            // An anonymous driver earns, takes another order — and enters as Alice, who already
-            // drives: the money joins Alice's one progress, the order goes back to the pool
-            // (it must not pay another account), and this connection watches too.
-            var guest = await h.Connect();
-            await Enter(h, guest, game, Timed | Frames);
-            Assert.False((await h.WaitFor<CityProfileEvent>(guest)).Saved);
-            var extra = (await TakeAndDeliver(h, guest)).Amount;
-            guest.Clear();
-            await OnTick(h, world =>
-            {
-                var driver = world.Find(guest.Id)!;
-                var order = world.Orders.Free[0];
-                (driver.X, driver.Z, driver.Speed) = (order.X, order.Z, 0);
-            });
-            var held = (await h.WaitFor<CityProfileEvent>(guest, e => e.OrderId != 0)).OrderId;
-            await h.Request(guest, new IdentifyRequest { UserKey = "alice-key-0123456789abcdef", Name = "" });
-            var merged = await h.WaitFor<CityProfileEvent>(guest, e => e.Saved);
-            Assert.Equal((earned + extra, 2, 0u), (merged.Money, merged.Deliveries, merged.OrderId));
-            Assert.Equal(earned + extra, (await h.WaitFor<CityProfileEvent>(alice, e => e.Deliveries == 2)).Money);
-            await OnTick(h, world =>
-            {
-                Assert.Null(world.Find(guest.Id));
-                Assert.Same(h.Service<CityProgress>().Of(aliceId), world.Find(alice.Id)!.Profile);
-                Assert.True(world.Orders.Free.Any(o => o.Id == held), $"held {held}, free {string.Join(',', world.Orders.Free.Select(o => o.Id))}, alice order {world.Find(alice.Id)!.Order?.Id}");
-                Assert.Single(world.Drivers);
-            });
-            earned += extra;
-
-            // The driver leaves: a watching tab's next keys give it the car.
-            await h.Request(alice, new JoinRoomRequest("lobby"));
-            await h.Request(second, new CityDriveRequest { GameId = game.Id, Keys = Timed | Frames });
-            await OnTick(h, world => Assert.Same(h.Service<CityProgress>().Of(aliceId), world.Find(second.Id)!.Profile));
-
-            // Somebody new: anonymous money and an order in hand; entering by name keeps the
-            // money (it becomes the user's, stored) and drops the order.
-            var anonymous = await h.Connect();
-            await Enter(h, anonymous, game, Timed | Frames);
-            var tip = (await TakeAndDeliver(h, anonymous)).Amount;
-            anonymous.Clear();
-            await OnTick(h, world =>
-            {
-                var driver = world.Find(anonymous.Id)!;
-                var order = world.Orders.Free[0];
-                (driver.X, driver.Z, driver.Speed) = (order.X, order.Z, 0);
-            });
-            await h.WaitFor<CityProfileEvent>(anonymous, e => e.OrderId != 0);
-            await OnTick(h, world => (world.Find(anonymous.Id)!.X, world.Find(anonymous.Id)!.Z) = (-39, 50));
-            await h.Request(anonymous, new IdentifyRequest { UserKey = "carol-key-0123456789abcdef", Name = "Carol" });
-            var kept = await h.WaitFor<CityProfileEvent>(anonymous, e => e.Saved);
-            Assert.Equal((tip, 1, 0u), (kept.Money, kept.Deliveries, kept.OrderId));
-            await OnTick(h, world => Assert.NotNull(world.Find(anonymous.Id)));
-
-            var board = await h.Server.RunOnTickAsync(() => h.Service<Leaderboards>()
-                .Entries(game, h.Service<UserDirectory>().FindById(aliceId), CityDriving.EarnedBoard, 10, 3, true));
-            var json = JsonSerializer.SerializeToElement(board.Result);
-            Assert.Equal("Заработано", json.GetProperty("leaderboard").GetProperty("title").EnumerateObject().First().Value.GetString());
-            var row = json.GetProperty("entries").EnumerateArray().Single(e => e.GetProperty("player").GetProperty("publicName").GetString() == "Alice");
-            Assert.Equal(firstEarned, row.GetProperty("score").GetInt64());
-        }
-
-        await using (var h = NewHarness(db.Path))
-        {
-            var game = await h.Server.RunOnTickAsync(() => h.Service<GameCatalog>().Find(gameId)!);
-            var (alice, id) = await Join(h, "Alice");
-            Assert.Equal(aliceId, id);
-            await Enter(h, alice, game, Timed | Frames);
-            var profile = await h.WaitFor<CityProfileEvent>(alice);
-            Assert.Equal((earned, 2, 1, 0, true), (profile.Money, profile.Deliveries, profile.OwnedCars, profile.SelectedCar, profile.Saved));
-            Assert.Equal(new byte[] { 20, 0, 0 }, profile.Damage);
-            Assert.Equal(0, profile.Streak); // a streak is a session's
-            var frame = await h.WaitFor<CityFrameEvent>(alice, e => e.Cars.Count == 1);
-            Assert.Equal(20, frame.Cars[0].Damage);
-
-            var carol = await h.Connect();
-            await h.Request(carol, new IdentifyRequest { UserKey = "carol-key-0123456789abcdef", Name = "" });
-            await Enter(h, carol, game, Timed | Frames);
-            Assert.Equal(1, (await h.WaitFor<CityProfileEvent>(carol)).Deliveries);
-        }
     }
 }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WalkerState, type CityNpc, type CityWalker } from '../CityBridge';
+import { WalkerState, type CityNpc, type CityWalker } from '../net/Wire';
 import { CarSnapshots, type CarPose } from '../CityPlayback';
 import { carRadius } from '../Driving';
 import { CarLook, trafficPaint } from '../world/CarModel';

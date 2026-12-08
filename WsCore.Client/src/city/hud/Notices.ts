@@ -1,4 +1,4 @@
-import { CargoKind, CityNoticeKind, cityTipFlag, type CityNotice } from '../CityBridge';
+import { CargoKind, CityNoticeKind, cityTipFlag, type CityNotice } from '../net/Wire';
 import { carSpec } from '../Driving';
 import { money } from './Format';
 

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CityPlayback } from '../city/CityPlayback';
 import { jamEvent, jamGameReady, jamScore } from '../live/Jam';
 import { LiveSocket, playerKey } from '../live/LiveSocket';
+import { liveServerUrl } from '../live/Server';
 import type { MeshData } from '../voxel/Mesher';
 import { PixelView, unitsPerPixel } from '../voxel/PixelView';
 import { voxelGeometry, voxelMaterial } from '../voxel/VoxelMaterial';
@@ -52,19 +53,6 @@ const nameStorageKey = 'wscore.mechs.name';
 const killsBoard = 'kills';
 /** No welcome this long after picking: the server is not there, offer the training. */
 const unreachableMs = 5000;
-
-/**
- * The game server: `?server=` (tests), else the one the build was made for (`LIVE_SERVER`
- * at build time), else this machine's dev server or production.
- */
-function liveServerUrl(query: URLSearchParams): string {
-  const given = query.get('server');
-  if (given) return given;
-  if (__LIVE_SERVER__) return __LIVE_SERVER__;
-  return import.meta.env.DEV
-    ? `ws://${location.hostname || 'localhost'}:5000/live/voxel-mechs`
-    : 'wss://tox.gritsenko.biz/live/voxel-mechs';
-}
 
 function storage(): Storage | null {
   try {
@@ -256,7 +244,7 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
   /** The game's own socket to the server (made on the first pick: the callsign goes with it). */
   function connect(name: string): void {
     socket = new LiveSocket({
-      url: liveServerUrl(query),
+      url: liveServerUrl('voxel-mechs', query),
       key: playerKey(storage()),
       name,
       // Hello on every (re)connect: the server gives the mech back while it is held.

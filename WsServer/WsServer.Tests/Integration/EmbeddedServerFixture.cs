@@ -62,22 +62,6 @@ public sealed class EmbeddedServerFixture : IAsyncLifetime
         await Task.Delay(200); // let the first tick run
     }
 
-    public Task<GameView> CreateCityGameAsync()
-    {
-        var server = _app.Services.GetRequiredService<GameServer>();
-        var catalog = _app.Services.GetRequiredService<GameCatalog>();
-        var users = _app.Services.GetRequiredService<UserDirectory>();
-        return server.RunOnTickAsync(() =>
-        {
-            var admin = users.Create(ApiTokens.Hash("city-test-admin"), "City test admin");
-            admin.IsAdmin = true;
-            var game = catalog.Create(admin, new GameFields(Title: "Voxel City", Slug: CityDriving.Slug));
-            var (release, _) = catalog.ReserveRelease(admin, game.Id);
-            catalog.CommitRelease(admin, game.Id, release, new UnpackedBuild("index.html", 1, 1, []), null, null);
-            return catalog.SetPublic(admin, game.Id, true);
-        });
-    }
-
     public async Task DisposeAsync()
     {
         await _app.StopAsync();

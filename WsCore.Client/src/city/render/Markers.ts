@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CargoKind, type CityOrder } from '../CityBridge';
+import { CargoKind, type CityOrder } from '../net/Wire';
 import { money } from '../hud/Format';
 import { MarkerIcon, markerMesh, ringMesh } from '../world/MarkerModel';
 import type { PixelView } from '../../voxel/PixelView';

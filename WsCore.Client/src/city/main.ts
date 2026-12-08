@@ -1,19 +1,27 @@
 import * as THREE from 'three';
 import {
   CargoKind,
-  cityBridgeSource,
+  citySlug,
   CityNoticeKind,
+  Down,
   DriveKey,
+  readData,
+  readFrame,
+  Watching,
+  writeAction,
+  writeHello,
+  writeKeys,
   type CityAction,
   cityTipFlag,
   type CityCar,
-  type CityDownMessage,
   type CityNotice,
   type CityOrder,
   type CityProfile,
   type CityState,
-  type CityUpMessage,
-} from './CityBridge';
+} from './net/Wire';
+import { jamEvent, jamGameReady, jamScore } from '../live/Jam';
+import { LiveSocket, playerKey } from '../live/LiveSocket';
+import { liveServerUrl } from '../live/Server';
 import { CarSnapshots, CityPlayback, type CarPose } from './CityPlayback';
 import {
   carRadius,
@@ -58,14 +66,38 @@ const shadowMapSize = 2048;
 const stallMs = 400;
 /** How long a crash shakes the camera, in ms. */
 const shakeMs = 300;
+/** No welcome this long after connecting: the server is not there, offer the test drive. */
+const unreachableMs = 5000;
+const nameStorageKey = 'wscore.city.name';
+/** The board the platform keeps (the jam's or ours, through the Jam SDK). */
+const earnedBoard = 'earned';
 const css = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
 
-/** A message to the page, without the envelope's `source`. */
-type UpMessage = CityUpMessage extends infer T
-  ? T extends unknown
-    ? Omit<T, 'source'>
-    : never
-  : never;
+function storage(): Storage | null {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function readName(): string {
+  try {
+    const stored = localStorage.getItem(nameStorageKey)?.trim();
+    if (stored) return stored.slice(0, 16);
+  } catch {
+    /* storage may be off */
+  }
+  return `Водитель-${1000 + Math.floor(Math.random() * 9000)}`;
+}
+
+function saveName(name: string): void {
+  try {
+    localStorage.setItem(nameStorageKey, name);
+  } catch {
+    /* storage may be off */
+  }
+}
 
 interface CarView {
   group: THREE.Group;
@@ -149,6 +181,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
   };
   window.addEventListener('keydown', event => {
     if (!keyboard.has(event.code) || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.target instanceof HTMLInputElement) return; // typing the name
     event.preventDefault();
     held.add(event.code);
   });
@@ -171,34 +204,41 @@ function start(status: HTMLElement, world: CityMeshes): void {
   const cars = new Map<number, CarView>();
   const playback = new CityPlayback();
   const query = new URLSearchParams(location.search);
-  const portal = query.get('_jam_o');
-  const hosted = portal !== null && parent !== window;
-  const solo = hosted ? null : new SoloMock(query);
+  // `?solo`: the test drive without a server (also offered when the server is unreachable).
+  const solo = query.has('solo') ? new SoloMock(query) : null;
+  const networked = solo === null;
   const staticCollision = mapCollision(cityMap.limit, [...cityMap.buildings, ...cityMap.props]);
   let local: PredictedCar | null = null;
   let localId = -1;
   let lastSnapshot = -Infinity;
-  let timed = false;
   let profile: CityProfile | null = null;
   let orders: readonly CityOrder[] = [];
   let shakeFrom = -Infinity;
   let shakePower = 0;
 
-  const send = (message: UpMessage) => {
-    if (hosted) parent.postMessage({ source: cityBridgeSource, ...message }, portal);
-  };
+  // The game's own socket to the server (made once the driver's name is known).
+  let socket: LiveSocket | null = null;
+  let connectedAt = -Infinity;
+  let welcomed = false;
+  let ownCar = 0;
+  let watching = Watching.None;
+  let sentEarned = 0;
+  const send = (bytes: Uint8Array) => socket?.send(bytes);
   const shake = (now: number, pixels: number) => {
     shakeFrom = now;
     shakePower = Math.min(7, Math.max(2, pixels));
   };
   /** The server's clock; the solo drive's clock is the page's. */
   const serverNow = (now: number) => {
-    const time = hosted && timed ? playback.serverNow(now) : now;
+    const time = networked ? playback.serverNow(now) : now;
     return Number.isFinite(time) ? time : now;
   };
 
   function onNotice(notice: CityNotice): void {
     const now = performance.now();
+    if (notice.kind === CityNoticeKind.Delivered || notice.kind === CityNoticeKind.DeliveredLate)
+      jamEvent('delivered', { kind: notice.arg & ~cityTipFlag, paid: notice.amount });
+    else if (notice.kind === CityNoticeKind.Bought) jamEvent('car_bought', { car: notice.arg });
     hud.notice(notice, { tipped: (notice.arg & cityTipFlag) !== 0 });
     // A crash the prediction did not see (something only the server knew of) shakes now.
     if (
@@ -210,6 +250,12 @@ function start(status: HTMLElement, world: CityMeshes): void {
 
   function onProfile(next: CityProfile): void {
     profile = next;
+    // The total earned goes to the platform's board (best kept there): on joining and after
+    // every delivery — not from the test drive.
+    if (networked && next.earned > sentEarned) {
+      sentEarned = next.earned;
+      void jamScore(earnedBoard, next.earned);
+    }
     hud.setProfile(next);
     markers.setDestination(next.orderId ? { x: next.orderX, z: next.orderZ } : null);
   }
@@ -220,7 +266,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
         onNotice(solo.act(action, arg, performance.now()));
         onProfile(solo.profile);
       } else {
-        send({ action: { action, arg } });
+        send(writeAction(action, arg));
       }
     },
     focusGame: () => canvas.focus(),
@@ -300,8 +346,8 @@ function start(status: HTMLElement, world: CityMeshes): void {
   }
 
   if (solo) {
-    // Outside the portal: a solo test drive, no server.
-    status.textContent = 'Тестовый заезд. Чтобы ездить вместе, откройте игру на витрине TOX';
+    // `?solo`: a test drive without a server (SoloMock stands in for it).
+    status.textContent = 'Тестовый заезд без сервера: заказы не оплачиваются';
     localId = 0;
     local = new PredictedCar(solo.start);
     addCar(localId, carPaint(0, localId), CarLook.Taxi, null);
@@ -312,13 +358,12 @@ function start(status: HTMLElement, world: CityMeshes): void {
     const { cars: states, clientId, serverTimeMs } = state;
     const now = performance.now();
     const hasServerTime = typeof serverTimeMs === 'number' && Number.isFinite(serverTimeMs);
-    if (localId !== clientId || hasServerTime !== timed || now - lastSnapshot > 1000) {
+    if (localId !== clientId || now - lastSnapshot > 1000) {
       for (const [id, car] of cars) drop(id, car);
       traffic.clear();
       walkers.clear();
       smoke.clear();
       localId = clientId;
-      timed = hasServerTime;
       playback.reset();
     }
     const time = hasServerTime ? serverTimeMs : now;
@@ -352,16 +397,62 @@ function start(status: HTMLElement, world: CityMeshes): void {
     populate(time, state);
   }
 
-  window.addEventListener('message', event => {
-    if (!hosted || event.origin !== portal || event.source !== parent) return;
-    const data = event.data as Partial<CityDownMessage> | null;
-    if (!data || data.source !== cityBridgeSource) return;
-    if ('state' in data && data.state) onState(data.state);
-    else if ('profile' in data && data.profile) onProfile(data.profile);
-    else if ('notice' in data && data.notice) onNotice(data.notice);
-  });
-  // The page answers with the latest profile (it may have come before this frame loaded).
-  send({ hello: true });
+  function connect(name: string): void {
+    connectedAt = performance.now();
+    socket = new LiveSocket({
+      url: liveServerUrl(citySlug, query),
+      key: playerKey(storage()),
+      name,
+      // Hello on every (re)connect: the server gives the car back while it is held.
+      onOpen: () => send(writeHello()),
+      onFrame: bytes => {
+        const state = readFrame(bytes, ownCar);
+        if (state) onState(state);
+      },
+      onData: bytes => {
+        const message = readData(bytes);
+        if (!message) return;
+        if (message.kind === Down.Welcome) {
+          welcomed = true;
+          ownCar = message.welcome.carId;
+          watching = message.welcome.watching;
+          entry.hidden = true;
+        } else if (message.kind === Down.Profile) onProfile(message.profile);
+        else if (message.kind === Down.Notice) onNotice(message.notice);
+      },
+    });
+  }
+
+  // The entry: the driver's name (remembered), then the city; also «the server is unreachable».
+  const entry = document.querySelector<HTMLFormElement>('#entry')!;
+  const entryTitle = entry.querySelector<HTMLElement>('h1')!;
+  const entryText = entry.querySelector<HTMLElement>('p')!;
+  const entryName = entry.querySelector<HTMLInputElement>('#entry-name')!;
+  const entryGo = entry.querySelector<HTMLButtonElement>('#entry-go')!;
+  const entrySolo = entry.querySelector<HTMLButtonElement>('#entry-solo')!;
+  if (networked) {
+    entryName.value = readName();
+    entry.hidden = false;
+    entryGo.focus();
+    status.textContent = '';
+    entry.addEventListener('submit', event => {
+      event.preventDefault();
+      if (socket) return;
+      const name = entryName.value.trim().slice(0, 16) || readName();
+      saveName(name);
+      entry.hidden = true;
+      status.textContent = 'Подключаемся к городу…';
+      connect(name);
+      canvas.focus();
+    });
+    entrySolo.addEventListener('click', () => {
+      socket?.close();
+      query.set('solo', '1');
+      location.replace(`${location.pathname}?${query}${location.hash}`);
+    });
+  }
+  // The city is up (the entry or the test drive): the platform's loading screen may go.
+  jamGameReady();
 
   /** How far ahead of their drawn (delayed) poses traffic cars are taken to be, in seconds. */
   let trafficAhead = 0;
@@ -405,10 +496,10 @@ function start(status: HTMLElement, world: CityMeshes): void {
     let keys = 0;
     for (const code of held) keys |= keyboard.get(code) ?? 0;
     for (const button of touching.values()) keys |= Number(button.dataset.drive);
-    // Every change goes at once (the portal page keeps the latest if they come too fast), and
-    // the keys are repeated every 100 ms: the server forgets them after 0.4 s of silence.
-    if (hosted && (now - lastSent >= 100 || keys !== previousKeys)) {
-      send({ keys });
+    // A change goes at once (at most one message per 25 ms — the socket allows 60 a second),
+    // and the keys are repeated every 100 ms: the server forgets them after 0.4 s of silence.
+    if (ownCar !== 0 && socket?.open && now - lastSent >= (keys !== previousKeys ? 25 : 100)) {
+      send(writeKeys(keys));
       lastSent = now;
       previousKeys = keys;
     }
@@ -431,7 +522,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
       if (id === localId && local) {
         // Snapshots stopped (a stalled link): our keys are not reaching the server either, and
         // it lets go of them after 0.4 s, so let go here too rather than drive on alone.
-        local.advance(seconds, hosted && now - lastSnapshot > stallMs ? 0 : keys, collision);
+        local.advance(seconds, networked && now - lastSnapshot > stallMs ? 0 : keys, collision);
         local.pose(car.pose);
         // A crash is felt at once, from the prediction — the server's word comes later.
         const impact = local.takeImpact();
@@ -451,17 +542,32 @@ function start(status: HTMLElement, world: CityMeshes): void {
     }
 
     const own = cars.get(localId);
-    const online = !hosted || now - lastSnapshot <= 1500;
-    if (hosted) {
-      // Frames without the own car: a spectator — the city is full (16 drivers), or this
-      // user already drives in another tab. The server gives a car when a seat is free.
+    const online = !networked || now - lastSnapshot <= 1500;
+    if (networked && socket) {
+      // Frames without the own car: a spectator — this player already drives in another tab,
+      // or the city is full (16 drivers) and the server gives a car when one is free.
       const message =
         online && own
           ? `Машин в городе · ${cars.size}`
-          : online
-            ? 'Вы уже за рулём в другой вкладке или таксопарк заполнен — ждём свободную машину…'
-            : 'Подключаемся к городу…';
+          : online && watching === Watching.OtherTab
+            ? 'Вы уже за рулём в другой вкладке — здесь только просмотр'
+            : online && watching === Watching.Full
+              ? 'Таксопарк заполнен — ждём свободную машину…'
+              : welcomed
+                ? 'Нет связи с сервером — переподключаемся…'
+                : 'Подключаемся к городу…';
       if (status.textContent !== message) status.textContent = message;
+      // No answer at all: say so, and offer the test drive while it keeps trying.
+      const unreachable = !welcomed && now - connectedAt > unreachableMs;
+      if (unreachable && entry.hidden) {
+        entry.hidden = false;
+        entry.classList.add('entry-down');
+        entryTitle.textContent = 'Сервер недоступен';
+        entryText.textContent = 'Пробуем подключиться снова… Пока можно прокатиться без сервера.';
+        entryName.closest('label')!.hidden = true;
+        entryGo.hidden = true;
+        entrySolo.hidden = false;
+      }
     }
     speed.value = String(online && own ? Math.round(Math.abs(own.pose.speed) * 3.6) : 0);
 

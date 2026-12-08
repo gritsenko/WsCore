@@ -1,13 +1,6 @@
 import JamBridge, { type AdShow, type JamBridgeHooks } from './JamBridge';
 import type { PortalGame } from '../network/ClientEvents';
 import PlaySession, { type PlayEvent } from './PlaySession';
-import {
-  CityAction,
-  cityBridgeSource,
-  type CityNotice,
-  type CityProfile,
-  type CityState,
-} from '../city/CityBridge';
 
 /** A held loading screen is dropped after this anyway (a build that died while loading). */
 const SPLASH_MAX_HOLD_MS = 3 * 60 * 1000;
@@ -39,27 +32,10 @@ export function isFromFrame(
   return !!frameWindow && e.origin === frameOrigin && e.source === frameWindow;
 }
 
-/** A `{ action, arg }` from the game that may be sent to the server as it is. */
-export function isCityAction(value: unknown): value is { action: CityAction; arg: number } {
-  if (typeof value !== 'object' || value === null) return false;
-  const { action, arg } = value as { action: unknown; arg: unknown };
-  return (
-    Number.isInteger(action) &&
-    (action as number) >= CityAction.Buy &&
-    (action as number) <= CityAction.CancelOrder &&
-    Number.isInteger(arg) &&
-    (arg as number) >= 0 &&
-    (arg as number) <= 255
-  );
-}
-
 export interface GameHostOptions {
   /** Leaderboards / events backends (later stages); absent = not available. */
   leaderboard?: JamBridgeHooks['leaderboard'];
   event?: JamBridgeHooks['event'];
-  cityInput?: (keys: number) => void;
-  /** A Voxel City garage / order action from the game (validated). */
-  cityAction?: (action: CityAction, arg: number) => void;
   /** "Leave" was pressed. */
   onLeave(): void;
   /** "New version" was pressed: restart with the latest build. */
@@ -94,11 +70,6 @@ export default class GameHost {
   private session: PlaySession | null = null;
   private notice: HTMLDivElement | null = null;
   private readonly frameWrap: HTMLDivElement;
-  private lastCityInput = -Infinity;
-  private pendingCityKeys: number | null = null;
-  /** The latest profile, re-sent when the game (re)starts and says hello. */
-  private cityProfile: CityProfile | null = null;
-  private lastCityAction = -Infinity;
 
   constructor(
     game: PortalGame,
@@ -244,31 +215,6 @@ export default class GameHost {
     this.updateButton.hidden = !available;
   }
 
-  updateCity(state: CityState): void {
-    this.postCity({ state });
-  }
-
-  updateCityProfile(profile: CityProfile): void {
-    this.cityProfile = profile;
-    this.postCity({ profile });
-  }
-
-  cityNotice(notice: CityNotice): void {
-    this.postCity({ notice });
-  }
-
-  private postCity(message: Record<string, unknown>): void {
-    if (!this.options.cityInput) return;
-    try {
-      this.frame.contentWindow?.postMessage(
-        { source: cityBridgeSource, ...message },
-        this.frameOrigin
-      );
-    } catch {
-      /* the frame went away mid-message */
-    }
-  }
-
   destroy(): void {
     this.session?.stop();
     document.removeEventListener('visibilitychange', this.onVisibility);
@@ -285,48 +231,8 @@ export default class GameHost {
 
   private readonly onMessage = (e: MessageEvent): void => {
     if (!isFromFrame(e, this.frame.contentWindow, this.frameOrigin)) return;
-    if (e.data?.source === cityBridgeSource) {
-      if (!this.options.cityInput) return;
-      const { keys, action, hello } = e.data;
-      if (Number.isInteger(keys) && keys >= 0 && keys <= 31) {
-        this.sendCityKeys(keys);
-      } else if (hello === true) {
-        if (this.cityProfile) this.postCity({ profile: this.cityProfile });
-      } else if (isCityAction(action)) {
-        // Garage buttons, not a stream: a few a second is plenty, the rest is a stuck frame.
-        const now = performance.now();
-        if (now - this.lastCityAction >= 150) {
-          this.lastCityAction = now;
-          this.options.cityAction?.(action.action, action.arg);
-        }
-      }
-      return;
-    }
     this.bridge.receive(e.data);
   };
-
-  /**
-   * At most one key message per 25 ms reaches the server; one that comes sooner waits for its
-   * turn instead of being dropped (a dropped release would hold the throttle until the next
-   * repeat), and only the latest of those waiting is sent.
-   */
-  private sendCityKeys(keys: number): void {
-    const wait = this.lastCityInput + 25 - performance.now();
-    if (wait > 0) {
-      const scheduled = this.pendingCityKeys !== null;
-      this.pendingCityKeys = keys;
-      if (!scheduled) {
-        this.later(() => {
-          const latest = this.pendingCityKeys;
-          this.pendingCityKeys = null;
-          if (latest !== null) this.sendCityKeys(latest);
-        }, wait);
-      }
-      return;
-    }
-    this.lastCityInput = performance.now();
-    this.options.cityInput?.(keys);
-  }
 
   private post(type: string, payload: Record<string, unknown>): void {
     try {

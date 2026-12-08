@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using WsServer.Games;
 using WsServer.Games.Live;
 using WsServer.Games.Mechs;
 
@@ -94,6 +95,27 @@ public sealed class LiveSocketTests : IAsyncLifetime
         var welcome = seen.First(m => m[0] == LiveContext.DataKind && m[1] == MechWire.WelcomeMessage);
         Assert.NotEqual(0, welcome[2]); // a mech id
         Assert.Equal(MechWire.WatchNone, welcome[3]);
+    }
+
+    [Fact]
+    public async Task Voxel_City_Gives_A_Car_And_Its_City_In_Frames()
+    {
+        using var socket = await Open(CityGame.Slug);
+        await Send(socket, Handshake(7, "Таксист"));
+        await Send(socket, [CityWire.HelloMessage]);
+
+        var seen = new List<byte[]>();
+        while (!(seen.Any(m => m[0] == LiveContext.DataKind && m[1] == CityWire.WelcomeMessage) &&
+                 seen.Any(m => m[0] == LiveContext.DataKind && m[1] == CityWire.ProfileMessage) &&
+                 seen.Any(m => m[0] == LiveContext.FrameKind && m[1] == CityWire.FrameMessage && m[10] == 1)))
+            seen.Add(await Receive(socket) ?? throw new Exception("closed"));
+
+        var welcome = seen.First(m => m[0] == LiveContext.DataKind && m[1] == CityWire.WelcomeMessage);
+        Assert.NotEqual(0u, BitConverter.ToUInt32(welcome, 2)); // the own car
+        Assert.Equal(CityWire.WatchNone, welcome[6]);
+        var frame = seen.Last(m => m[0] == LiveContext.FrameKind);
+        Assert.Equal(welcome[2..6], frame[11..15]); // the one car is ours
+        Assert.Contains("Таксист", Encoding.UTF8.GetString(frame));
     }
 
     [Fact]

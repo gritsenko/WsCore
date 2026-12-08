@@ -267,6 +267,9 @@ public class GameServerOptions
     /// <summary>Voxel City: the seed of its traffic, pedestrians and orders (0 = a random one per run; tests fix it).</summary>
     public int CitySeed { get; set; }
 
+    /// <summary>Voxel City: a disconnected player's car (and its order) waits this long for the same player to come back.</summary>
+    public double CityHoldSeconds { get; set; } = 10;
+
     /// <summary>Voxel Mechs: the seed of spread, spawns and bots (0 = a random one per arena; tests fix it).</summary>
     public int MechsSeed { get; set; }
 

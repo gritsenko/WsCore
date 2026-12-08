@@ -1,4 +1,4 @@
-import { CityAction, type CityProfile } from '../CityBridge';
+import { CityAction, type CityProfile } from '../net/Wire';
 import { carSpecs } from '../Driving';
 import { carModel, playerLook } from '../world/CarModel';
 import { cityPalette } from '../world/Materials';

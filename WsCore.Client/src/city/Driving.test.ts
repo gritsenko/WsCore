@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DriveKey } from './CityBridge';
+import { DriveKey } from './net/Wire';
 import {
   carSpecs,
   impactDamage,

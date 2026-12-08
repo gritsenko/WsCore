@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { WalkerState } from '../CityBridge';
+import { WalkerState } from '../net/Wire';
 import { carRadius } from '../Driving';
 import { VoxelModel } from '../../voxel/VoxelModel';
 import { CarLook, carMesh, carModel, damageStep, playerLook, trafficPaint } from './CarModel';

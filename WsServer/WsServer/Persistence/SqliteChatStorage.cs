@@ -173,7 +173,9 @@ public sealed class SqliteChatStorage : IChatStorage
     //  11 — Voxel City: city_players (a user's money, cars and their damage).
     //  12 — chat rules: channels.slow_mode_seconds / profanity_filter (NULL = the
     //       channel's default: on in the home room, off elsewhere).
-    private const int SchemaVersion = 12;
+    //  13 — Voxel City on the live channel: city_live_players (progress by the hash of the
+    //       game's player key; city_players — by tox user — is no longer read).
+    private const int SchemaVersion = 13;
 
     private void MigrateUsers()
     {
@@ -397,6 +399,23 @@ public sealed class SqliteChatStorage : IChatStorage
                 Execute("ALTER TABLE channels ADD COLUMN slow_mode_seconds INTEGER;");
             if (!HasColumn("channels", "profanity_filter"))
                 Execute("ALTER TABLE channels ADD COLUMN profanity_filter INTEGER;");
+        }
+        if (version < 13)
+        {
+            Execute("""
+                CREATE TABLE IF NOT EXISTS city_live_players(
+                    player     TEXT PRIMARY KEY,
+                    money      INTEGER NOT NULL DEFAULT 0,
+                    owned      INTEGER NOT NULL DEFAULT 1,
+                    selected   INTEGER NOT NULL DEFAULT 0,
+                    damage0    INTEGER NOT NULL DEFAULT 0,
+                    damage1    INTEGER NOT NULL DEFAULT 0,
+                    damage2    INTEGER NOT NULL DEFAULT 0,
+                    deliveries INTEGER NOT NULL DEFAULT 0,
+                    earned     INTEGER NOT NULL DEFAULT 0,
+                    seen_ms    INTEGER NOT NULL DEFAULT 0
+                ) WITHOUT ROWID;
+                """);
         }
         Execute($"PRAGMA user_version = {SchemaVersion};");
         tx.Commit();
@@ -650,9 +669,12 @@ public sealed class SqliteChatStorage : IChatStorage
         }
 
         var cityPlayers = Select(
-            "SELECT user_id, money, owned, selected, damage0, damage1, damage2, deliveries, earned FROM city_players;",
-            r => new StoredCityPlayer((uint)r.GetInt64(0), (int)r.GetInt64(1), (byte)r.GetInt64(2), (byte)r.GetInt64(3),
-                (byte)r.GetInt64(4), (byte)r.GetInt64(5), (byte)r.GetInt64(6), (int)r.GetInt64(7), r.GetInt64(8)));
+            "SELECT player, money, owned, selected, damage0, damage1, damage2, deliveries, earned, seen_ms FROM city_live_players;",
+            r => new StoredCityPlayer(r.GetString(0), (int)r.GetInt64(1), (byte)r.GetInt64(2), (byte)r.GetInt64(3),
+                (byte)r.GetInt64(4), (byte)r.GetInt64(5), (byte)r.GetInt64(6), (int)r.GetInt64(7), r.GetInt64(8))
+            {
+                SeenMs = r.GetInt64(9),
+            });
 
         _worker = new Thread(Run) { IsBackground = true, Name = "chat-storage" };
         _worker.Start();
@@ -1059,13 +1081,13 @@ public sealed class SqliteChatStorage : IChatStorage
                         break;
                     case SaveCityPlayerOp(var cp):
                         Exec("""
-                            INSERT OR REPLACE INTO city_players(user_id, money, owned, selected, damage0, damage1,
-                                damage2, deliveries, earned)
-                            SELECT $u, $m, $o, $s, $d0, $d1, $d2, $n, $e
-                            WHERE EXISTS (SELECT 1 FROM users WHERE id = $u); -- never for a user already removed
-                            """, ("$u", (long)cp.UserId), ("$m", (long)cp.Money), ("$o", (long)cp.Owned),
+                            INSERT OR REPLACE INTO city_live_players(player, money, owned, selected, damage0, damage1,
+                                damage2, deliveries, earned, seen_ms)
+                            VALUES ($p, $m, $o, $s, $d0, $d1, $d2, $n, $e, $t);
+                            """, ("$p", cp.Player), ("$m", (long)cp.Money), ("$o", (long)cp.Owned),
                             ("$s", (long)cp.Selected), ("$d0", (long)cp.Damage0), ("$d1", (long)cp.Damage1),
-                            ("$d2", (long)cp.Damage2), ("$n", (long)cp.Deliveries), ("$e", cp.Earned));
+                            ("$d2", (long)cp.Damage2), ("$n", (long)cp.Deliveries), ("$e", cp.Earned),
+                            ("$t", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
                         break;
                     case SaveGameOp(var g):
                         _upsertGame.Parameters[0].Value = g.Id;
@@ -1344,6 +1366,8 @@ public sealed class SqliteChatStorage : IChatStorage
                 DELETE FROM api_tokens WHERE user_id NOT IN (SELECT id FROM users);
                 DELETE FROM leaderboard_entries WHERE user_id NOT IN (SELECT id FROM users);
                 DELETE FROM city_players WHERE user_id NOT IN (SELECT id FROM users);
+                -- Voxel City players are a game's device keys: gone when unseen as long as a guest.
+                DELETE FROM city_live_players WHERE seen_ms < $cutoff;
                 """;
             cmd.Parameters.AddWithValue("$cutoff",
                 DateTimeOffset.UtcNow.AddDays(-_userRetentionDays).ToUnixTimeMilliseconds());

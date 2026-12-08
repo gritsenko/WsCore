@@ -196,9 +196,17 @@ public sealed record StoredLeaderboardEntry(long BoardId, uint UserId, long Scor
     public long UpdatedMs { get; init; }
 }
 
-/// <summary>A user's Voxel City progress: money, the cars owned (a bit mask), each car's damage in whole percent.</summary>
-public sealed record StoredCityPlayer(uint UserId, int Money, byte Owned, byte Selected,
-    byte Damage0, byte Damage1, byte Damage2, int Deliveries, long Earned);
+/// <summary>
+/// A Voxel City player's progress — money, the cars owned (a bit mask), each car's damage in
+/// whole percent — by <see cref="Player"/>, the hash of the key the game keeps on the device
+/// (the live channel's player, not a tox user).
+/// </summary>
+public sealed record StoredCityPlayer(string Player, int Money, byte Owned, byte Selected,
+    byte Damage0, byte Damage1, byte Damage2, int Deliveries, long Earned)
+{
+    /// <summary>When it was last stored (unix ms; read back only).</summary>
+    public long SeenMs { get; init; }
+}
 
 /// <summary>The most recent messages of one room, oldest first.</summary>
 public sealed record StoredRoomHistory(string RoomId, IReadOnlyList<ChatMessage> Recent, bool HasOlder);
@@ -288,7 +296,7 @@ public interface IChatStorage : IDisposable
     /// <summary>Removes every entry of the board (a reset), keeping the board.</summary>
     void DeleteLeaderboardEntries(long boardId);
 
-    /// <summary>Stores a user's Voxel City progress (replacing the previous one).</summary>
+    /// <summary>Stores a Voxel City player's progress (replacing the previous one).</summary>
     void SaveCityPlayer(StoredCityPlayer player);
 
     // ---- games analytics (write-behind like everything else) ----
@@ -307,7 +315,7 @@ public interface IChatStorage : IDisposable
 
     void DeleteApiToken(string hash);
 
-    /// <summary>Removes the user with its keys, avatar, channel standings, push subscriptions, API tokens and Voxel City progress.</summary>
+    /// <summary>Removes the user with its keys, avatar, channel standings, push subscriptions, API tokens (and the old per-user Voxel City progress).</summary>
     void DeleteUser(uint userId);
 
     /// <summary>Makes <paramref name="keyHash"/> a key of the user (moving it from another user).</summary>

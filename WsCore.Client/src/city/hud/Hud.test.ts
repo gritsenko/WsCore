@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CargoKind, CityNoticeKind, cityTipFlag, type CityProfile } from '../CityBridge';
+import { CargoKind, CityNoticeKind, cityTipFlag, type CityProfile } from '../net/Wire';
 import { carSpecs } from '../Driving';
 import { edgeArrow, nearest } from './Arrow';
 import { countdown, money, orderClock, streakBonus } from './Format';
@@ -12,7 +12,6 @@ const profile = (changes: Partial<CityProfile> = {}): CityProfile => ({
   ownedCars: 1,
   selectedCar: 0,
   damage: [0, 0, 0],
-  saved: true,
   orderId: 0,
   orderKind: CargoKind.None,
   orderX: 0,
@@ -23,6 +22,7 @@ const profile = (changes: Partial<CityProfile> = {}): CityProfile => ({
   quality: 100,
   streak: 0,
   deliveries: 0,
+  earned: 0,
   cooldownUntilMs: 0,
   ...changes,
 });

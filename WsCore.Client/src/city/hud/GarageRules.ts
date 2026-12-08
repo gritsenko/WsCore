@@ -1,4 +1,4 @@
-import type { CityProfile } from '../CityBridge';
+import type { CityProfile } from '../net/Wire';
 import { carSpecs, type CarSpec } from '../Driving';
 import { money } from './Format';
 

@@ -22,15 +22,6 @@ import { PresenceUpdateEvent } from './protocol/PresenceUpdateEvent';
 import { PresenceUserInfo } from './protocol/PresenceUserInfo';
 import { AccountAction, PresenceStatus } from './ClientEvents';
 import { AccountResultEvent } from './protocol/AccountResultEvent';
-import WsConnection from './WsConnection';
-import { CityFrameEvent } from './protocol/CityFrameEvent';
-import { CityDriverState } from './protocol/CityDriverState';
-import { CityNpcState } from './protocol/CityNpcState';
-import { CityOrderSpot } from './protocol/CityOrderSpot';
-import { CityProfileEvent } from './protocol/CityProfileEvent';
-import { CityNoticeEvent } from './protocol/CityNoticeEvent';
-import { CityTimedSnapshotEvent } from './protocol/CityTimedSnapshotEvent';
-import type { CityProfile, CityState } from '../city/CityBridge';
 
 // Session-level behaviour of WsClient: rooms come from the server, joins are
 // server-confirmed, and players exist only while we're in a spatial room. Messages are
@@ -820,95 +811,5 @@ describe('WsClient delta tick snapshots', () => {
     client.onPlayerJoinedEvent(Object.assign(new PlayerJoinedEvent(), { playerStateData: pd }));
     remote.updateRender(1033);
     expect(remote.renderX).toBe(100);
-  });
-});
-
-describe('WsClient Voxel City', () => {
-  afterEach(() => vi.restoreAllMocks());
-
-  function cityClient() {
-    const client = new WsClient<Player>();
-    let time = 0;
-    client.now = () => time;
-    const sent: number[] = [];
-    vi.spyOn(WsConnection.prototype, 'sendCityDriveRequest').mockImplementation((_id, keys) => {
-      sent.push(keys);
-    });
-    return { client, sent, advance: (ms: number) => (time += ms) };
-  }
-
-  it('probes for frames next to plain input, and sends only the newest format once a frame arrives', () => {
-    const { client, sent, advance } = cityClient();
-    client.sendCityDriveRequest('g', 1);
-    expect(sent).toEqual([1 | 32 | 64, 1 | 32, 1]);
-    sent.length = 0;
-    advance(100);
-    client.sendCityDriveRequest('g', 1);
-    expect(sent).toEqual([1]); // no probe within 500 ms
-
-    // A server that knows timed snapshots but not frames: plain input carries 32.
-    client.onCityTimedSnapshotEvent(new CityTimedSnapshotEvent());
-    sent.length = 0;
-    advance(500);
-    client.sendCityDriveRequest('g', 4);
-    expect(sent).toEqual([4 | 32 | 64, 4 | 32]);
-
-    client.onCityFrameEvent(new CityFrameEvent());
-    sent.length = 0;
-    client.sendCityDriveRequest('g', 2);
-    expect(sent).toEqual([2 | 32 | 64]);
-  });
-
-  it('turns a frame into the bridge state: cars with model and damage, traffic, orders', () => {
-    const { client } = cityClient();
-    client.onInitPlayerEvent(init(7));
-    const states: [string, CityState][] = [];
-    client.on('citySnapshot', (id, state) => states.push([id, state]));
-    const frame = new CityFrameEvent();
-    frame.gameId = 'g';
-    frame.serverTimeMs = 990;
-    const car = new CityDriverState();
-    Object.assign(car, { clientId: 7, name: 'A', x: 1, z: 2, model: 2, damage: 40, cargo: 1 });
-    const npc = new CityNpcState();
-    Object.assign(npc, { id: 3, x: 5, ghost: true });
-    const order = new CityOrderSpot();
-    Object.assign(order, { id: 9, kind: 2, x: -3, z: 4, reward: 61 });
-    frame.cars = [car, null as unknown as CityDriverState];
-    frame.traffic = [npc];
-    frame.orders = [order];
-    frame.walkers = [];
-    client.onCityFrameEvent(frame);
-    const [[id, state]] = states;
-    expect(id).toBe('g');
-    expect(state.clientId).toBe(7);
-    expect(state.serverTimeMs).toBe(990);
-    expect(state.cars).toEqual([
-      expect.objectContaining({ clientId: 7, model: 2, damage: 40, cargo: 1 }),
-    ]);
-    expect(state.traffic).toEqual([expect.objectContaining({ id: 3, x: 5, ghost: true })]);
-    expect(state.orders).toEqual([{ id: 9, kind: 2, x: -3, z: 4, reward: 61 }]);
-    expect(state.walkers).toEqual([]);
-  });
-
-  it('passes the profile and notices on with plain arrays', () => {
-    const { client } = cityClient();
-    const profiles: CityProfile[] = [];
-    const notices: unknown[] = [];
-    client.on('cityProfile', (_id, profile) => profiles.push(profile));
-    client.on('cityNotice', (_id, notice) => notices.push(notice));
-    const profile = new CityProfileEvent();
-    Object.assign(profile, {
-      gameId: 'g',
-      money: 120,
-      ownedCars: 3,
-      damage: new Uint8Array([5, 0, 0]),
-    });
-    client.onCityProfileEvent(profile);
-    expect(profiles[0]).toMatchObject({ money: 120, ownedCars: 3, damage: [5, 0, 0] });
-    expect(Array.isArray(profiles[0].damage)).toBe(true);
-    const notice = new CityNoticeEvent();
-    Object.assign(notice, { gameId: 'g', kind: 2, amount: 84, arg: 1 });
-    client.onCityNoticeEvent(notice);
-    expect(notices).toEqual([{ kind: 2, amount: 84, arg: 1 }]);
   });
 });

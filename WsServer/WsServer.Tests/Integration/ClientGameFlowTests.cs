@@ -161,54 +161,6 @@ public class ClientGameFlowTests(EmbeddedServerFixture fixture) : IClassFixture<
         await b.WaitFor<ChatMessageEvent>(cts.Token, e => e.Message == "lobby-2");
     }
 
-    [Fact]
-    public async Task CityDriversShareStateOnlyInTheCatalogRoom()
-    {
-        var game = await fixture.CreateCityGameAsync();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var ct = cts.Token;
-        await using var a = await Collector.Connect(fixture, ct);
-        await using var b = await Collector.Connect(fixture, ct);
-        await using var outsider = await Collector.Connect(fixture, ct);
-        var aId = (await a.WaitFor<InitPlayerEvent>(ct)).ClientId;
-        var bId = (await b.WaitFor<InitPlayerEvent>(ct)).ClientId;
-        var outsiderId = (await outsider.WaitFor<InitPlayerEvent>(ct)).ClientId;
-        foreach (var driver in new[] { a, b })
-        {
-            await SendRequest(driver.Socket, new JoinRoomRequest(game.RoomId), ct);
-            await driver.WaitFor<JoinRoomResultEvent>(ct, e => e.RoomId == game.RoomId && e.Success);
-            await SendRequest(driver.Socket, new CityDriveRequest
-            {
-                GameId = game.Id,
-                Keys = driver == b ? (byte)32 : (byte)0
-            }, ct);
-        }
-        var ready = await b.WaitFor<CityTimedSnapshotEvent>(ct, e => e.Cars.Count == 2);
-        var startX = ready.Cars.Single(car => car.ClientId == bId).X;
-        // Every driver gets a paint of their own, and keeps it.
-        Assert.Equal(2, ready.Cars.Select(car => car.Color).Distinct().Count());
-        await SendRequest(outsider.Socket, new CityDriveRequest { GameId = game.Id, Keys = 1 }, ct);
-        await SendRequest(b.Socket, new CityDriveRequest { GameId = game.Id, Keys = 1 }, ct);
-        var moving = await a.WaitFor<CitySnapshotEvent>(
-            ct, e => e.Cars.Any(car => car.ClientId == bId && car.X > startX && car.Speed > 0));
-        Assert.Equal(game.Id, moving.GameId);
-        Assert.Equal(ready.Cars.Single(car => car.ClientId == bId).Color,
-            moving.Cars.Single(car => car.ClientId == bId).Color);
-        Assert.Equal(2, moving.Cars.Count);
-        Assert.DoesNotContain(moving.Cars, car => car.ClientId == outsiderId);
-        Assert.Empty(outsider.All<CitySnapshotEvent>());
-        Assert.Empty(outsider.All<CityTimedSnapshotEvent>());
-        Assert.Empty(a.All<CityTimedSnapshotEvent>());
-        var later = await b.WaitFor<CityTimedSnapshotEvent>(ct, e => e.ServerTimeMs > ready.ServerTimeMs);
-        Assert.Equal(0, Math.IEEERemainder(later.ServerTimeMs - ready.ServerTimeMs, 66), 2);
-
-        a.Clear();
-        await SendRequest(b.Socket, new JoinRoomRequest("lobby"), ct);
-        var afterLeaving = await a.WaitFor<CitySnapshotEvent>(ct,
-            e => e.Cars.Count == 1 && e.Cars[0].ClientId == aId);
-        Assert.Equal(game.Id, afterLeaving.GameId);
-    }
-
     private static async Task<ServerInfoDto> GetInfo(HttpClient http)
         => (await http.GetFromJsonAsync<ServerInfoDto>("/info"))!;
 

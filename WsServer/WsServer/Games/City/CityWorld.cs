@@ -1,20 +1,13 @@
-using Game.ServerLogic.Games.Events;
-using Game.ServerLogic.Games.Requests;
-
 namespace WsServer.Games;
 
 /// <summary>A player's car in the city.</summary>
 public sealed class CityDriver : CarBody
 {
-    public required uint ClientId;
+    /// <summary>The live connection driving it (changes when the player comes back on another one).</summary>
+    public uint ClientId { get; internal set; }
     public required CityProfile Profile;
     public byte Keys;
     public byte Color;
-    /// <summary>
-    /// The page shows the gameplay (it asked for frames). A page from before it only drives:
-    /// no damage it could not see or repair, no orders, no fines.
-    /// </summary>
-    public bool Plays;
     public CityOrder? Order;
     /// <summary>No order can be taken before this (after a cancel).</summary>
     public double CooldownUntilMs;
@@ -23,14 +16,13 @@ public sealed class CityDriver : CarBody
     internal uint HoldId;
     internal float Hold;
 
-    // A page from before the gameplay predicts the taxi and is told no model: it drives one.
-    public byte Model => Plays ? Profile.Selected : (byte)0;
-    public byte Damage => Plays ? Profile.Damage[Profile.Selected] : (byte)0;
+    public byte Model => Profile.Selected;
+    public byte Damage => Profile.Damage[Profile.Selected];
 }
 
 /// <summary>
 /// The Voxel City simulation: players' cars, traffic, pedestrians, orders, the garage.
-/// Knows nothing about rooms or sockets (<see cref="CityDriving"/> does), so a test can step
+/// Knows nothing about sockets (<see cref="CitySession"/> does), so a test can step
 /// it with a fixed seed. Tick thread only.
 /// </summary>
 public sealed class CityWorld
@@ -62,7 +54,7 @@ public sealed class CityWorld
     public double TimeMs { get; private set; }
     public IReadOnlyCollection<CityDriver> Drivers => _drivers.Values;
 
-    /// <summary>A one-off message for a driver: kind (<see cref="CityNoticeEvent"/>), amount, argument.</summary>
+    /// <summary>A one-off message for a driver: kind (<see cref="CityNotice"/>), amount, argument.</summary>
     public Action<CityDriver, byte, int, byte>? Notice;
     /// <summary>A driver has just been paid for an order.</summary>
     public Action<CityDriver>? Delivered;
@@ -94,17 +86,27 @@ public sealed class CityWorld
                 continue;
             var driver = new CityDriver
             {
-                ClientId = clientId,
                 Profile = profile,
                 X = x,
                 Z = z,
                 Heading = MathF.PI / 2,
                 Color = FreeColor(),
             };
+            driver.ClientId = clientId;
             _drivers.Add(clientId, driver);
             return driver;
         }
         return null;
+    }
+
+    /// <summary>The car goes on with another connection (the same player, back or in another tab).</summary>
+    public bool Rekey(uint from, uint to)
+    {
+        if (from == to || _drivers.ContainsKey(to) || !_drivers.Remove(from, out var driver))
+            return false;
+        driver.ClientId = to;
+        _drivers.Add(to, driver);
+        return true;
     }
 
     public void Remove(uint clientId)
@@ -148,48 +150,48 @@ public sealed class CityWorld
         TimeMs += dt * 1000d;
     }
 
-    /// <summary>The garage and the order: <see cref="CityActionRequest"/>.</summary>
+    /// <summary>The garage and the order: <see cref="CityAction"/>.</summary>
     public void Act(CityDriver driver, byte action, byte car)
     {
-        if (action == CityActionRequest.CancelOrder)
+        if (action == CityAction.CancelOrder)
         {
             if (driver.Order is not { } order)
                 return;
             Drop(driver);
             driver.CooldownUntilMs = TimeMs + CancelCooldownMs;
-            Notice?.Invoke(driver, CityNoticeEvent.OrderCancelled, 0, order.Kind);
+            Notice?.Invoke(driver, CityNotice.OrderCancelled, 0, order.Kind);
             return;
         }
-        if (action is not (CityActionRequest.Buy or CityActionRequest.Select or CityActionRequest.Repair))
+        if (action is not (CityAction.Buy or CityAction.Select or CityAction.Repair))
             return;
         if (!InGarage(driver))
         {
-            Notice?.Invoke(driver, CityNoticeEvent.NotInGarage, 0, 0);
+            Notice?.Invoke(driver, CityNotice.NotInGarage, 0, 0);
             return;
         }
 
         var profile = driver.Profile;
         switch (action)
         {
-            case CityActionRequest.Buy when car < _cars.Count && !profile.Owns(car):
+            case CityAction.Buy when car < _cars.Count && !profile.Owns(car):
                 var price = _cars[car].Price;
                 if (profile.Money < price)
                 {
-                    Notice?.Invoke(driver, CityNoticeEvent.NotEnoughMoney, price, car);
+                    Notice?.Invoke(driver, CityNotice.NotEnoughMoney, price, car);
                     return;
                 }
                 profile.Money -= price;
                 profile.Owned |= (byte)(1 << car);
                 profile.Revision++;
-                Notice?.Invoke(driver, CityNoticeEvent.Bought, price, car);
+                Notice?.Invoke(driver, CityNotice.Bought, price, car);
                 break;
             // The model changes where the car stands (every car is the same size); the order stays.
-            case CityActionRequest.Select when car < _cars.Count && profile.Owns(car) && profile.Selected != car:
+            case CityAction.Select when car < _cars.Count && profile.Owns(car) && profile.Selected != car:
                 profile.Selected = car;
                 profile.Revision++;
-                Notice?.Invoke(driver, CityNoticeEvent.Selected, 0, car);
+                Notice?.Invoke(driver, CityNotice.Selected, 0, car);
                 break;
-            case CityActionRequest.Repair:
+            case CityAction.Repair:
                 Repair(driver);
                 break;
         }
@@ -213,16 +215,16 @@ public sealed class CityWorld
         var free = model == 0 && damage - paidFor > FreeRepairTo ? damage - paidFor - FreeRepairTo : 0;
         if (paidFor == 0 && free == 0)
         {
-            Notice?.Invoke(driver, CityNoticeEvent.NotEnoughMoney, damage * rate, model);
+            Notice?.Invoke(driver, CityNotice.NotEnoughMoney, damage * rate, model);
             return;
         }
         profile.Money -= cost;
         profile.Damage[model] = (byte)(damage - paidFor - free);
         profile.Revision++;
         if (paidFor > 0)
-            Notice?.Invoke(driver, CityNoticeEvent.Repaired, cost, model);
+            Notice?.Invoke(driver, CityNotice.Repaired, cost, model);
         if (free > 0)
-            Notice?.Invoke(driver, CityNoticeEvent.FreeRepair, free, model);
+            Notice?.Invoke(driver, CityNotice.FreeRepair, free, model);
     }
 
     private void Drive(CityDriver driver, float dt)
@@ -231,7 +233,7 @@ public sealed class CityWorld
         _stepping = driver;
         var impact = CityPhysics.Step(driver, driver.Keys, dt, _cars, spec, driver.Damage, _depth);
         _stepping = null;
-        if (impact <= 0 || !driver.Plays)
+        if (impact <= 0)
             return;
         var profile = driver.Profile;
         int before = profile.Damage[profile.Selected];
@@ -244,7 +246,7 @@ public sealed class CityWorld
         profile.Revision++;
         if (added >= NoticeableDamage)
         {
-            Notice?.Invoke(driver, CityNoticeEvent.Crash, added, profile.Selected);
+            Notice?.Invoke(driver, CityNotice.Crash, added, profile.Selected);
             profile.Streak = 0;
             if (driver.Order is { } order)
             {
@@ -254,13 +256,11 @@ public sealed class CityWorld
             driver.Dirty = true;
         }
         if (after >= 100)
-            Notice?.Invoke(driver, CityNoticeEvent.Wrecked, 0, profile.Selected);
+            Notice?.Invoke(driver, CityNotice.Wrecked, 0, profile.Selected);
     }
 
     private void Knocked(CityDriver driver)
     {
-        if (!driver.Plays)
-            return;
         var profile = driver.Profile;
         var fine = Math.Min(PedestrianFine, profile.Money);
         if (fine > 0)
@@ -274,7 +274,7 @@ public sealed class CityWorld
             Spoil(order, 10);
             driver.Dirty = true;
         }
-        Notice?.Invoke(driver, CityNoticeEvent.PedestrianFine, fine, 0);
+        Notice?.Invoke(driver, CityNotice.PedestrianFine, fine, 0);
     }
 
     private static void Spoil(CityOrder order, int percent) =>
@@ -283,8 +283,6 @@ public sealed class CityWorld
     /// <summary>Taking and delivering: stop (nearly) next to the spot and stay for a moment.</summary>
     private void Serve(CityDriver driver, float dt)
     {
-        if (!driver.Plays)
-            return;
         var slow = MathF.Abs(driver.Speed) < PickupSpeed;
         if (driver.Order is { } carried)
         {
@@ -329,7 +327,7 @@ public sealed class CityWorld
         Orders.Take(nearest, TimeMs, _cars[driver.Model]);
         driver.Order = nearest;
         driver.Dirty = true;
-        Notice?.Invoke(driver, CityNoticeEvent.OrderTaken, nearest.Reward, nearest.Kind);
+        Notice?.Invoke(driver, CityNotice.OrderTaken, nearest.Reward, nearest.Kind);
     }
 
     private void Deliver(CityDriver driver, CityOrder order)
@@ -347,8 +345,8 @@ public sealed class CityWorld
         driver.Dirty = true;
         var late = elapsed > order.LimitSeconds * 1000d;
         var tipped = elapsed <= order.LimitSeconds * 1000d * CityOrders.TipShare;
-        Notice?.Invoke(driver, late ? CityNoticeEvent.DeliveredLate : CityNoticeEvent.Delivered,
-            paid, (byte)(order.Kind | (tipped ? CityNoticeEvent.TipFlag : 0)));
+        Notice?.Invoke(driver, late ? CityNotice.DeliveredLate : CityNotice.Delivered,
+            paid, (byte)(order.Kind | (tipped ? CityNotice.TipFlag : 0)));
         Delivered?.Invoke(driver);
     }
 
@@ -376,9 +374,6 @@ public sealed class CityWorld
         foreach (var other in _drivers.Values)
             if (other != self)
                 depth = MathF.Max(depth, Overlap(x, z, other.X, other.Z));
-        // A page from before the gameplay does not draw traffic: for it, no invisible walls.
-        if (self is { Plays: false })
-            return depth;
         var traffic = Traffic.Cars;
         for (var i = 0; i < traffic.Count; i++)
             if (!traffic[i].Ghost)

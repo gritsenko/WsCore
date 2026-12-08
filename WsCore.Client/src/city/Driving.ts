@@ -1,5 +1,5 @@
 import carRules from '../../../WsServer/WsServer/Games/City/Cars.json';
-import { DriveKey } from './CityBridge';
+import { DriveKey } from './net/Wire';
 
 /** The server's tick (GameServerOptions.TickIntervalMs = 33). */
 export const simStep = 0.033;

@@ -12,8 +12,7 @@
       <div class="column">
         <header class="wallet">
           <output id="money" aria-label="Деньги">— ₽</output>
-          <p id="status" role="status">Подключаемся к городу…</p>
-          <p id="save-hint" hidden>Войдите, чтобы сохранить прогресс</p>
+          <p id="status" role="status"></p>
         </header>
         <section id="order" class="order" aria-label="Заказ" hidden></section>
       </div>
@@ -32,6 +31,16 @@
         <div id="toasts" role="status" aria-live="polite"></div>
       </div>
       <section id="garage" class="garage" aria-label="Гараж" hidden></section>
+      <form id="entry" class="entry" hidden>
+        <h1>Воксельный город</h1>
+        <p>Такси на общем сервере: возите пассажиров и посылки, копите на новую машину.</p>
+        <label>
+          Имя водителя
+          <input id="entry-name" maxlength="16" autocomplete="nickname" spellcheck="false" />
+        </label>
+        <button id="entry-go" type="submit">Поехать</button>
+        <button id="entry-solo" type="button" hidden>Прокатиться без сервера</button>
+      </form>
       <p class="keyboard">WASD / стрелки — езда · пробел — ручник</p>
       <div class="touch" aria-label="Управление машиной">
         <div>

@@ -1,4 +1,4 @@
-import { CargoKind, CityAction, type CityNotice, type CityProfile } from '../CityBridge';
+import { CargoKind, CityAction, type CityNotice, type CityProfile } from '../net/Wire';
 import type { EdgeArrow, Rect } from './Arrow';
 import { el, setFlag, setHidden, setText } from './Dom';
 import { money, orderClock, streakBonus, countdown } from './Format';
@@ -36,7 +36,6 @@ const cargoName = (kind: CargoKind) => (kind === CargoKind.Parcel ? 'Посыл�
 export class Hud {
   private readonly columns = [...document.querySelectorAll<HTMLElement>('.column, .gauges')];
   private readonly moneyOut = document.querySelector<HTMLElement>('#money')!;
-  private readonly saveHint = document.querySelector<HTMLElement>('#save-hint')!;
   private readonly order = document.querySelector<HTMLElement>('#order')!;
   private readonly damage = document.querySelector<HTMLElement>('#damage')!;
   private readonly damageFill = this.damage.querySelector<HTMLElement>('i > b')!;
@@ -146,7 +145,6 @@ export class Hud {
     const { driving } = frame;
     this.toasts.update(frame.now);
     setText(this.moneyOut, profile ? money(profile.money) : '— ₽');
-    setHidden(this.saveHint, !profile || profile.saved);
 
     // Damage.
     setHidden(this.damage, !driving);

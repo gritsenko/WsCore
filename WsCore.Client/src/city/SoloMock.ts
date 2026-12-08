@@ -8,7 +8,7 @@ import {
   type CityOrder,
   type CityProfile,
   type CityWalker,
-} from './CityBridge';
+} from './net/Wire';
 import { carSpec, impactDamage } from './Driving';
 
 /**
@@ -23,7 +23,7 @@ export class SoloMock {
     ownedCars: 1,
     selectedCar: 0,
     damage: [0, 0, 0],
-    saved: false,
+    earned: 2400,
     orderId: 7,
     orderKind: CargoKind.Passenger,
     orderX: -6.8,
