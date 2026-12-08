@@ -260,8 +260,16 @@ Should show `HTTP/1.1 200 OK` with SSL certificate info.
 
 ## Step 7b: Voice channels — TURN relay (coturn)
 
-Voice channels are a WebRTC mesh: the audio goes peer to peer, the server only relays
-the signalling. Microphones need HTTPS (Step 7). Peers find each other through STUN
+On `tox.gritsenko.biz`, coturn runs as a systemd service in the same LXC as
+`wscore.service`. The edge router forwards `3478/tcp`, `3478/udp`, and
+`49160–49360/udp` directly to coturn on the same ports. WsCore advertises
+`turn:tox.gritsenko.biz:3478` over UDP and TCP and issues temporary credentials.
+See the [production runbook](https://github.com/gritsenko/devops/blob/main/server-wscore-115.md#голосовые-каналы-и-turn)
+for the service settings and firewall rules.
+
+For Docker deployments, voice channels use a WebRTC mesh. The application server
+relays signalling, while audio flows directly between peers or through TURN.
+Microphones need HTTPS (Step 7). Peers find each other through STUN
 (`GameServer:VoiceStunUrls`, Google's public server by default) — enough for most home
 networks. Peers behind symmetric NAT (mobile carriers, corporate firewalls) need a
 **TURN relay**: `coturn` in `docker-compose.yml` (profile `turn`, config `turnserver.conf`).
