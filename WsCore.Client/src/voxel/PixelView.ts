@@ -39,7 +39,13 @@ export class PixelView {
   readonly pitch: number;
   private readonly snapped = new THREE.Vector3();
   private readonly offset = new THREE.Vector2();
+  /** Device pixels per low-resolution pixel now: whole at rest, between two while zooming. */
   private scale = 1;
+  /** The whole scale the zoom asks for; `tick` eases `scale` to it. */
+  private wholeScale = 0;
+  /** The low-resolution target's allocated size (it only grows; a viewport uses part of it). */
+  private capacityWidth = 0;
+  private capacityHeight = 0;
   private lowWidth = 1;
   private lowHeight = 1;
   private deviceWidth = 1;
@@ -52,7 +58,7 @@ export class PixelView {
    */
   constructor(
     private readonly container: HTMLElement,
-    private readonly shortSide = targetShortSide,
+    private shortSide = targetShortSide,
     angle: ViewAngle = diagonal
   ) {
     const { yaw, pitch } = angle;
@@ -82,8 +88,10 @@ export class PixelView {
     this.up.setFromMatrixColumn(this.camera.matrixWorld, 1);
 
     this.target = new THREE.WebGLRenderTarget(1, 1, {
-      minFilter: THREE.NearestFilter,
-      magFilter: THREE.NearestFilter,
+      // Linear, for the sharp-bilinear blit below: at a whole scale it samples texel centres
+      // only (as nearest would), between two scales it blends just the seams.
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
       type: THREE.HalfFloatType,
       depthBuffer: true,
       stencilBuffer: true, // the cars' silhouettes show only through buildings
@@ -94,6 +102,7 @@ export class PixelView {
         offset: { value: this.offset },
         scale: { value: 1 },
         lowSize: { value: new THREE.Vector2(1, 1) },
+        textureSize: { value: new THREE.Vector2(1, 1) },
         outSize: { value: new THREE.Vector2(1, 1) },
       },
       vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
@@ -102,10 +111,17 @@ export class PixelView {
         uniform vec2 offset;
         uniform float scale;
         uniform vec2 lowSize;
+        uniform vec2 textureSize;
         uniform vec2 outSize;
         void main() {
           vec2 at = (floor(gl_FragCoord.xy) + 0.5 - outSize * 0.5) / scale + lowSize * 0.5 + offset;
-          gl_FragColor = texelFetch(picture, ivec2(floor(at)), 0);
+          // Sharp bilinear: flat inside a low-resolution pixel, blended only across the one
+          // device pixel that straddles its edge — even pixels at any (fractional) scale.
+          vec2 cell = floor(at);
+          vec2 fromCentre = at - cell - 0.5;
+          vec2 region = vec2(0.5 - 0.5 / scale);
+          vec2 inside = (fromCentre - clamp(fromCentre, -region, region)) * scale + 0.5;
+          gl_FragColor = texture2D(picture, (cell + inside) / textureSize);
           #include <colorspace_fragment>
         }`,
       depthTest: false,
@@ -138,11 +154,38 @@ export class PixelView {
     this.deviceWidth = width;
     this.deviceHeight = height;
     this.renderer.setSize(width, height, false);
-    this.scale = Math.max(1, Math.round(Math.min(width, height) / this.shortSide));
+    // A new window size is taken at once; a new zoom eases (tick).
+    this.wholeScale = this.wholeFor(this.shortSide);
+    this.scale = this.wholeScale;
+    this.apply();
+  }
+
+  private wholeFor(shortSide: number): number {
+    return Math.max(1, Math.round(Math.min(this.deviceWidth, this.deviceHeight) / shortSide));
+  }
+
+  /** Sizes the low-resolution picture, the camera and the blit for the scale now. */
+  private apply(): void {
+    const width = this.deviceWidth;
+    const height = this.deviceHeight;
     // One spare pixel on each side covers the sub-pixel shift.
     this.lowWidth = Math.ceil(width / this.scale) + 2;
     this.lowHeight = Math.ceil(height / this.scale) + 2;
-    this.target.setSize(this.lowWidth, this.lowHeight);
+    if (this.lowWidth > this.capacityWidth || this.lowHeight > this.capacityHeight) {
+      // Room for the zoomed-out picture too, so easing between scales never reallocates.
+      this.capacityWidth = Math.max(
+        this.lowWidth,
+        Math.ceil(width / Math.max(1, this.wholeScale - 2)) + 2
+      );
+      this.capacityHeight = Math.max(
+        this.lowHeight,
+        Math.ceil(height / Math.max(1, this.wholeScale - 2)) + 2
+      );
+      this.target.setSize(this.capacityWidth, this.capacityHeight);
+    }
+    this.target.viewport.set(0, 0, this.lowWidth, this.lowHeight);
+    this.target.scissor.set(0, 0, this.lowWidth, this.lowHeight);
+    this.target.scissorTest = true;
     const halfX = (this.lowWidth * unitsPerPixel) / 2;
     const halfY = (this.lowHeight * unitsPerPixel) / 2;
     Object.assign(this.camera, { left: -halfX, right: halfX, top: halfY, bottom: -halfY });
@@ -150,12 +193,38 @@ export class PixelView {
     const uniforms = this.blit.uniforms;
     uniforms.scale.value = this.scale;
     uniforms.lowSize.value.set(this.lowWidth, this.lowHeight);
+    uniforms.textureSize.value.set(this.capacityWidth, this.capacityHeight);
     uniforms.outSize.value.set(width, height);
   }
 
-  /** Device pixels per low-resolution pixel (whole). */
+  /**
+   * Changes the zoom: how many low-resolution pixels the short side aims at. At rest the
+   * picture is scaled by whole device pixels (4 → 3 → 2 on a 1080-pixel screen); `tick`
+   * eases from one to the next.
+   * @param at once: jump there instead of easing
+   */
+  setShortSide(shortSide: number, at = false): void {
+    if (shortSide === this.shortSide) return;
+    this.shortSide = shortSide;
+    this.wholeScale = this.wholeFor(shortSide);
+    if (at && this.scale !== this.wholeScale) {
+      this.scale = this.wholeScale;
+      this.apply();
+    }
+  }
+
+  /** Eases the scale towards the whole one the zoom asks for (call every frame). */
+  tick(seconds: number): void {
+    if (this.scale === this.wholeScale) return;
+    const left = this.wholeScale - this.scale;
+    this.scale =
+      Math.abs(left) < 0.01 ? this.wholeScale : this.scale + left * (1 - Math.exp(-seconds * 5));
+    this.apply();
+  }
+
+  /** Device pixels per low-resolution pixel the view settles at (whole; the HUD's unit). */
   get pixelScale(): number {
-    return this.scale;
+    return this.wholeScale;
   }
 
   /** How much of the world the view spans, in world units (for sizing the shadow box). */

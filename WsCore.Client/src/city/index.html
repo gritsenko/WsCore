@@ -67,9 +67,12 @@
       </section>
       <div id="arrow" class="arrow" aria-hidden="true" hidden><canvas></canvas><span></span></div>
       <div class="messages">
-        <p id="wrecked" class="toast toast-bad" hidden>
-          <i class="icon" data-icon="garage"></i><span>Машина разбита — в гараж</span>
-        </p>
+        <div id="wrecked" class="toast toast-bad" hidden>
+          <i class="icon" data-icon="garage"></i><span>Машина разбита</span>
+          <button id="evacuate" class="button good" type="button">
+            <span>Эвакуатор</span><output></output>
+          </button>
+        </div>
         <div id="toasts" role="status" aria-live="polite"></div>
       </div>
       <section id="garage" class="garage panel" aria-label="Гараж" hidden></section>

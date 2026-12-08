@@ -25,6 +25,8 @@ public static class CityAction
     public const byte BuyAmmo = 9;
     /// <summary>The only player in the lobby starts at once.</summary>
     public const byte RaceStartNow = 10;
+    /// <summary>A wrecked car is towed to the garage (<see cref="CityWorld.EvacuationPrice"/>).</summary>
+    public const byte Evacuate = 11;
 }
 
 /// <summary>A one-off message to one driver (<see cref="CityWire.NoticeMessage"/>): what happened and how much.</summary>
@@ -62,6 +64,8 @@ public static class CityNotice
     public const byte RaceHasOrder = 23;
     /// <summary>The ammo store of that weapon is full.</summary>
     public const byte AmmoFull = 24;
+    /// <summary>Towed to the garage. Amount = the price paid; arg = the cargo given back to the pool.</summary>
+    public const byte Evacuated = 25;
     /// <summary>Set in the arg of <see cref="Delivered"/> when the fare included the tip.</summary>
     public const byte TipFlag = 0x80;
 }

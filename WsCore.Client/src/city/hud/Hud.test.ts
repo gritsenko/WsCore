@@ -3,7 +3,7 @@ import { CargoKind, CityNoticeKind, cityTipFlag, type CityProfile } from '../net
 import { carSpecs } from '../Driving';
 import { arrowRows, arrowSize, nearest, ringArrow } from './Arrow';
 import { countdown, money, orderClock, streakBonus } from './Format';
-import { carOffer, carPerk, carStats, inZone, repairOffer } from './GarageRules';
+import { carOffer, carPerk, carStats, evacuationPrice, inZone, repairOffer } from './GarageRules';
 import { fromMinimap, terrainAt, toMinimap, type MapLayout } from './MinimapMath';
 import { toastFor } from './Notices';
 
@@ -262,5 +262,20 @@ describe('city hud: the garage', () => {
     expect(inZone(-16, 44, zone)).toBe(true);
     expect(inZone(-6, 44, zone)).toBe(false);
     expect(inZone(-16, 48, zone)).toBe(false);
+  });
+});
+
+describe('the tow truck', () => {
+  it('costs what the server takes: a tenth of the wallet, at most 150, nothing when broke', () => {
+    // The same samples as CityGameplayTests.
+    expect([0, 99, 800, 5000].map(evacuationPrice)).toEqual([0, 9, 80, 150]);
+  });
+
+  it('says what it cost and what became of the order', () => {
+    const towed = (amount: number, arg: number) =>
+      toastFor({ kind: CityNoticeKind.Evacuated, amount, arg })!.text;
+    expect(towed(80, CargoKind.Passenger)).toContain('пассажир ждёт другое такси');
+    expect(towed(80, CargoKind.Passenger)).toContain('−');
+    expect(towed(0, CargoKind.None)).toBe('Эвакуатор доставил в гараж · бесплатно');
   });
 });

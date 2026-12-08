@@ -56,6 +56,7 @@ import { markerColors, MarkerIcon } from './world/MarkerModel';
 import { carPaint } from './world/Paint';
 import { bay, buildCity, cityMap, garageZone, type CityMeshes } from './world/CityWorld';
 import { RaceMode } from './race/RaceMode';
+import { loadedSpec, RoadLab, speedZoom, zoomFactors } from './road/RoadLab';
 import { RaceUi } from './race/RaceUi';
 import { stadiumZone } from './race/Track';
 import '@fontsource/tiny5/400.css';
@@ -144,13 +145,16 @@ interface CarView {
   y: number;
 }
 
-function start(status: HTMLElement, world: CityMeshes): void {
+function start(status: HTMLElement, world: CityMeshes, road: RoadLab | null): void {
   const main = document.querySelector<HTMLElement>('main')!;
   const viewport = document.querySelector<HTMLElement>('#viewport')!;
   const tags = document.querySelector<HTMLElement>('#tags')!;
   const raceTags = document.querySelector<HTMLElement>('#race-tags')!;
   const speed = document.querySelector<HTMLOutputElement>('#speed')!;
   const view = new PixelView(viewport, viewPixels, cameraAngle());
+  // The grey-road experiment's zoom: fixed, or in steps by speed.
+  let zoomStep = 0;
+  if (road && road.zoom !== 'speed') view.setShortSide(Math.round(viewPixels * road.zoom), true);
   const canvas = view.renderer.domElement;
   canvas.tabIndex = 0;
   canvas.addEventListener('pointerdown', () => canvas.focus());
@@ -182,6 +186,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
     mesh.receiveShadow = true;
     scene.add(mesh);
   };
+  if (road) scene.add(road.group);
   for (const chunk of world.chunks) addChunk(chunk, material);
   for (const chunk of world.occluders) addChunk(chunk, occluderMaterial);
 
@@ -223,6 +228,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
     touch.release();
   };
   window.addEventListener('keydown', event => {
+    if (road && event.code === 'KeyR' && !event.repeat) restartRoad();
     if (!keyboard.has(event.code) || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.target instanceof HTMLInputElement) return; // typing the name
     event.preventDefault();
@@ -236,8 +242,11 @@ function start(status: HTMLElement, world: CityMeshes): void {
   const query = new URLSearchParams(location.search);
   // `?solo`: the test drive without a server (also offered when the server is unreachable).
   const solo = query.has('solo') ? new SoloMock(query) : null;
+  if (solo && road) solo.profile.orderId = 0;
   const networked = solo === null;
-  const staticCollision = mapCollision(cityMap.limit, [...cityMap.buildings, ...cityMap.props]);
+  const staticCollision = road
+    ? road.collision
+    : mapCollision(cityMap.limit, [...cityMap.buildings, ...cityMap.props]);
   let local: PredictedCar | null = null;
   let localId = -1;
   let lastSnapshot = -Infinity;
@@ -297,7 +306,16 @@ function start(status: HTMLElement, world: CityMeshes): void {
     {
       act(action: CityAction, arg: number) {
         if (solo) {
-          onNotice(solo.act(action, arg, performance.now()));
+          const notice = solo.act(action, arg, performance.now());
+          // The test drive's tow: the car is back at the bay (the server moves it itself).
+          if (notice.kind === CityNoticeKind.Evacuated && !road)
+            local = new PredictedCar({
+              x: (garageZone.minX + garageZone.maxX) / 2,
+              z: (garageZone.minZ + garageZone.maxZ) / 2,
+              heading: Math.PI / 2,
+              speed: 0,
+            });
+          onNotice(notice);
           onProfile(solo.profile);
         } else {
           send(writeAction(action, arg));
@@ -395,9 +413,20 @@ function start(status: HTMLElement, world: CityMeshes): void {
     // `?solo`: a test drive without a server (SoloMock stands in for it).
     status.textContent = 'Тестовый заезд без сервера: заказы не оплачиваются';
     localId = 0;
-    local = new PredictedCar(solo.start);
+    local = new PredictedCar(road?.start ?? solo.start);
+    if (road) local.surfaceAt = road.surfaceAt;
     addCar(localId, carPaint(0, localId), CarLook.Taxi, null);
     onProfile(solo.profile);
+  }
+
+  /** The grey road again from the start (R). */
+  function restartRoad(): void {
+    if (!road || !solo) return;
+    local = new PredictedCar(road.start);
+    local.surfaceAt = road.surfaceAt;
+    road.reset();
+    skids.clear();
+    framed = false;
   }
 
   function onState(state: CityState): void {
@@ -575,6 +604,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
     const seconds = Math.min(0.1, Math.max(0, (now - previousFrame) / 1000));
     previousFrame = now;
     frames++;
+    view.tick(seconds);
     let keys = 0;
     for (const code of held) keys |= keyboard.get(code) ?? 0;
     const ownPose = race.active ? race.ownPose : cars.get(localId)?.pose;
@@ -609,11 +639,18 @@ function start(status: HTMLElement, world: CityMeshes): void {
     if (solo && now - lastSolo >= 66) {
       // The mock's world comes in "frames" too, so it is played back like the server's.
       lastSolo = now;
-      if (playback.observe(now, now)) populate(now, solo.frame(now));
       const own = cars.get(localId);
+      if (playback.observe(now, now))
+        populate(
+          now,
+          road
+            ? { traffic: road.traffic(now, own?.pose), walkers: [], orders: [] }
+            : solo.frame(now)
+        );
       const { selectedCar, damage } = solo.profile;
       if (own) dress(own, own.color, selectedCar, damage[selectedCar]);
-      local?.setCar(selectedCar, damage[selectedCar]);
+      if (road) local?.setSpec(loadedSpec(carSpec(selectedCar), road.load), damage[selectedCar]);
+      else local?.setCar(selectedCar, damage[selectedCar]);
     }
 
     const renderTime = playback.renderTime(now);
@@ -624,11 +661,13 @@ function start(status: HTMLElement, world: CityMeshes): void {
       if (id === localId && local) {
         // Snapshots stopped (a stalled link): our keys are not reaching the server either, and
         // it lets go of them after 0.4 s, so let go here too rather than drive on alone.
+        road?.follow(car.pose.x, car.pose.z);
         local.advance(seconds, networked && now - lastSnapshot > stallMs ? 0 : keys, collision);
         local.pose(car.pose);
         // A crash is felt at once, from the prediction — the server's word comes later.
         const impact = local.takeImpact();
         if (impact >= harmlessImpact) {
+          road?.hit(impact);
           shake(now, impact / 3);
           const notice = solo?.crash(impact);
           if (solo && notice) {
@@ -672,6 +711,17 @@ function start(status: HTMLElement, world: CityMeshes): void {
       }
     }
     speed.value = String(online && own ? Math.round(velocity(own.pose) * 3.6) : 0);
+    if (road && own) {
+      const line = road.update(now, own.pose, velocity(own.pose));
+      if (status.textContent !== line) status.textContent = line;
+      if (road.zoom === 'speed') {
+        const next = speedZoom(zoomStep, velocity(own.pose));
+        if (next !== zoomStep) {
+          zoomStep = next;
+          view.setShortSide(Math.round(viewPixels * zoomFactors[zoomStep]));
+        }
+      }
+    }
 
     // The camera is locked to the car's pixel-snapped position, so the car itself never
     // shimmers against the screen (the world scrolls in whole pixels instead, as in a
@@ -683,9 +733,11 @@ function start(status: HTMLElement, world: CityMeshes): void {
       framed = true;
       lead.lerp(goal, 1 - Math.exp(-seconds * 4));
       view.snap(focus.set(own.pose.x, own.y, own.pose.z)).add(lead);
-      const reach = cityMap.limit - 8;
-      focus.x = THREE.MathUtils.clamp(focus.x, -reach, reach);
-      focus.z = THREE.MathUtils.clamp(focus.z, -reach, reach);
+      if (!road) {
+        const reach = cityMap.limit - 8;
+        focus.x = THREE.MathUtils.clamp(focus.x, -reach, reach);
+        focus.z = THREE.MathUtils.clamp(focus.z, -reach, reach);
+      }
     }
     // A crash kicks the picture by whole pixels, less with every frame.
     shaken.copy(focus);
@@ -777,11 +829,13 @@ function start(status: HTMLElement, world: CityMeshes): void {
     // nearest free order.
     const target =
       driving && !hud.garageOpen
-        ? profile?.orderId
-          ? { x: profile.orderX, z: profile.orderZ, own: true }
-          : damage >= 100
-            ? garageCentre
-            : nearest(orders, own.pose.x, own.pose.z)
+        ? road
+          ? road.target(own.pose.x, own.pose.z)
+          : profile?.orderId
+            ? { x: profile.orderX, z: profile.orderZ, own: true }
+            : damage >= 100
+              ? garageCentre
+              : nearest(orders, own.pose.x, own.pose.z)
         : null;
     if (target && own) {
       view.toScreen(point.set(own.pose.x, own.y, own.pose.z), from);
@@ -797,7 +851,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
       hud.setArrow(null);
     }
 
-    if (frames % 4 === 0) {
+    if (frames % 4 === 0 && !road) {
       const dots: MapDot[] = [];
       if (online) {
         for (const pose of traffic.poses()) dots.push({ ...pose, color: '#2a3033', size: 2 });
@@ -830,6 +884,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
         pose: race.ownPose,
       }),
       raceMode: race,
+      road,
       live: () => socket,
     },
   });
@@ -850,7 +905,11 @@ status.textContent = 'Строим город…';
 // Let the page paint the message before the city is meshed.
 setTimeout(() => {
   try {
-    start(status, buildCity());
+    // `?solo&road=highway|ruins`: the grey-road experiment (roadmap day 01) instead of the city.
+    const query = new URLSearchParams(location.search);
+    const road = query.has('solo') && query.has('road') ? new RoadLab(query) : null;
+    if (road) document.querySelector<HTMLElement>('#minimap')!.hidden = true;
+    start(status, road ? { chunks: [], occluders: [], groundTop: () => 0 } : buildCity(), road);
   } catch (error) {
     status.textContent = 'Не удалось запустить 3D-графику';
     console.error(error);

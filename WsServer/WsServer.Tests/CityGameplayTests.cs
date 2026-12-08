@@ -347,6 +347,57 @@ public class CityGameplayTests
     }
 
     [Fact]
+    public void A_wrecked_car_is_towed_to_the_garage_for_a_tenth_of_the_wallet_at_most_150()
+    {
+        var (world, driver, notices) = NewWorld();
+        var order = Take(world, driver, CityOrder.Passenger);
+        driver.Profile.Money = 800;
+        driver.Profile.Damage[0] = 100;
+        (driver.X, driver.Z, driver.Speed) = (-56, -23, 3);
+        notices.Clear();
+
+        world.Act(driver, CityAction.Evacuate, 0);
+
+        Assert.Equal(new Told(CityNotice.Evacuated, 80, CityOrder.Passenger), Assert.Single(notices));
+        Assert.Equal(720, driver.Profile.Money);
+        // On the garage's pad: it opens, and the wreck can be repaired at once.
+        Assert.Equal(InGarage, (driver.X, driver.Z));
+        Assert.True(CityWorld.InGarage(driver));
+        Assert.Equal((0f, 0f), (driver.Speed, driver.Slip));
+        // The passenger waits for somebody else; the car is still a wreck, now at the garage.
+        Assert.Null(driver.Order);
+        Assert.Contains(order, world.Orders.Free);
+        Assert.Equal(100, driver.Damage);
+
+        Assert.Equal(0, CityWorld.EvacuationPrice(0));
+        Assert.Equal(9, CityWorld.EvacuationPrice(99));
+        Assert.Equal(150, CityWorld.EvacuationPrice(5000));
+    }
+
+    [Fact]
+    public void Only_a_wreck_out_of_the_garage_is_towed()
+    {
+        var (world, driver, notices) = NewWorld();
+        driver.Profile.Money = 500;
+        (driver.X, driver.Z) = (-56, -23);
+        driver.Profile.Damage[0] = 99;
+        world.Act(driver, CityAction.Evacuate, 0);
+        Assert.Empty(notices);
+        Assert.Equal((-56f, -23f), (driver.X, driver.Z));
+
+        driver.Profile.Damage[0] = 100;
+        Park(driver, InGarage);
+        world.Act(driver, CityAction.Evacuate, 0);
+        Assert.Empty(notices);
+
+        // Broke: towed for free.
+        driver.Profile.Money = 0;
+        (driver.X, driver.Z) = (-56, -23);
+        world.Act(driver, CityAction.Evacuate, 0);
+        Assert.Equal(new Told(CityNotice.Evacuated, 0, 0), Assert.Single(notices));
+    }
+
+    [Fact]
     public void The_last_percents_before_a_wreck_count_as_what_they_are()
     {
         // 99 % and the hardest hit there is: the car takes 1 %, not 18 — too little for a

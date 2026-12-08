@@ -40,6 +40,14 @@ public sealed class CityWorld
     public const float GarageSpeed = 1.5f;
     /// <summary>The insurance: a taxi nobody can pay for is repaired down to this for free.</summary>
     public const int FreeRepairTo = 50;
+    /// <summary>The tow truck takes this share of the wallet…</summary>
+    public const float EvacuationShare = 0.1f;
+    /// <summary>…but never more than this; an empty wallet pays nothing.</summary>
+    public const int EvacuationMaxPrice = 150;
+
+    /// <summary>What towing a wrecked car to the garage costs (the page shows the same).</summary>
+    public static int EvacuationPrice(int money) =>
+        Math.Min(EvacuationMaxPrice, (int)MathF.Floor(Math.Max(0, money) * EvacuationShare));
 
     private readonly CityCars _cars;
     private readonly Dictionary<uint, CityDriver> _drivers = new();
@@ -214,6 +222,11 @@ public sealed class CityWorld
             Notice?.Invoke(driver, CityNotice.OrderCancelled, 0, order.Kind);
             return;
         }
+        if (action == CityAction.Evacuate)
+        {
+            Evacuate(driver);
+            return;
+        }
         if (action is not (CityAction.Buy or CityAction.Select or CityAction.Repair))
             return;
         if (!InGarage(driver))
@@ -246,6 +259,37 @@ public sealed class CityWorld
             case CityAction.Repair:
                 Repair(driver);
                 break;
+        }
+    }
+
+    /// <summary>
+    /// A wrecked car out of the garage is towed there: onto the garage's pad (the first free spot
+    /// along it, so the garage opens and it can be repaired at once), the order (if any) back to
+    /// the pool. Crawling across the city at the wreck's speed was no fun.
+    /// </summary>
+    private void Evacuate(CityDriver driver)
+    {
+        if (driver.Away || driver.Damage < 100 || CityMap.InGarageZone(driver.X, driver.Z))
+            return;
+        var (minX, maxX, minZ, maxZ) = CityMap.Garage;
+        var (cx, cz) = ((minX + maxX) / 2, (minZ + maxZ) / 2);
+        foreach (var offset in (ReadOnlySpan<float>)[0, -5, 5, -8, 8])
+        {
+            var (x, z) = (cx + offset, cz);
+            if (Penetration(x, z, driver) > 0)
+                continue;
+            var cargo = driver.Order?.Kind ?? 0;
+            Drop(driver);
+            var price = EvacuationPrice(driver.Profile.Money);
+            driver.Profile.Money -= price;
+            driver.Profile.Revision++;
+            driver.X = x;
+            driver.Z = z;
+            driver.Heading = MathF.PI / 2;
+            driver.Speed = driver.Slip = 0;
+            driver.Dirty = true;
+            Notice?.Invoke(driver, CityNotice.Evacuated, price, cargo);
+            return;
         }
     }
 

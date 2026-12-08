@@ -7,6 +7,14 @@ export const garageSpeed = 1.5;
 /** When money is short the taxi is repaired for free down to this much damage. */
 export const insuredDamage = 50;
 
+/**
+ * What towing a wrecked car to the garage costs: a tenth of the wallet, at most 150, nothing
+ * when it is empty — the server's CityWorld.EvacuationPrice.
+ */
+export function evacuationPrice(wallet: number): number {
+  return Math.min(150, Math.floor(Math.max(0, wallet) * 0.1));
+}
+
 export interface Zone {
   minX: number;
   maxX: number;

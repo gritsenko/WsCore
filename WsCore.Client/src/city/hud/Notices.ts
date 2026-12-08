@@ -31,6 +31,7 @@ export function noticeIcon(kind: CityNoticeKind): string {
       return 'crash';
     case CityNoticeKind.Wrecked:
     case CityNoticeKind.NotInGarage:
+    case CityNoticeKind.Evacuated:
       return 'garage';
     case CityNoticeKind.Repaired:
     case CityNoticeKind.FreeRepair:
@@ -99,7 +100,7 @@ export function toastFor(notice: CityNotice, context: NoticeContext = {}): Toast
     case CityNoticeKind.OrderCancelled:
       return { text: 'Заказ отменён · новый можно взять через 10 с', tone: 'plain' };
     case CityNoticeKind.Wrecked:
-      return { text: 'Машина разбита — в гараж', tone: 'bad' };
+      return { text: 'Машина разбита — вызовите эвакуатор', tone: 'bad' };
     case CityNoticeKind.NotInGarage:
       return { text: 'Остановитесь на площадке гаража', tone: 'plain' };
     case CityNoticeKind.FreeRepair:
@@ -134,6 +135,16 @@ export function toastFor(notice: CityNotice, context: NoticeContext = {}): Toast
       };
     case CityNoticeKind.AmmoFull:
       return { text: `${weaponName(arg)}: склад полон`, tone: 'plain' };
+    case CityNoticeKind.Evacuated: {
+      const price = amount > 0 ? `−${money(amount)}` : 'бесплатно';
+      const cargo =
+        arg === CargoKind.Parcel
+          ? ' · посылка вернулась отправителю'
+          : arg === CargoKind.Passenger
+            ? ' · пассажир ждёт другое такси'
+            : '';
+      return { text: `Эвакуатор доставил в гараж · ${price}${cargo}`, tone: 'plain' };
+    }
     default:
       return null;
   }

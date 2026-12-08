@@ -82,6 +82,17 @@ export interface Obstacle {
 /** How deep a car at (x, z) would be in something; ≤ 0 = free. */
 export type Collision = (x: number, z: number) => number;
 
+/**
+ * How the ground under the car drives: multipliers of the tyres' grip and of the top speed.
+ * The city has one surface everywhere (the server's Step has none yet): the grey-road
+ * experiment tries rubble with it (roadmap day 01; sectors, day 07, bring it to the server).
+ */
+export interface GroundSurface {
+  grip: number;
+  speed: number;
+}
+const plainGround: GroundSurface = { grip: 1, speed: 1 };
+
 const tau = Math.PI * 2;
 const wrap = (angle: number) => angle - tau * Math.round(angle / tau);
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -98,12 +109,13 @@ export function stepCar(
   dt: number,
   collision: Collision,
   spec: CarSpec = carSpecs[0],
-  damage = 0
+  damage = 0,
+  surface: GroundSurface = plainGround
 ): number {
   const throttle = (keys & DriveKey.Forward ? 1 : 0) - (keys & DriveKey.Reverse ? 1 : 0);
   const steer = (keys & DriveKey.Right ? 1 : 0) - (keys & DriveKey.Left ? 1 : 0);
   const handbrake = (keys & DriveKey.Handbrake) !== 0;
-  const forwardMax = topSpeed(spec, damage);
+  const forwardMax = topSpeed(spec, damage) * surface.speed;
   const reverseMax = Math.min(spec.reverseSpeed, forwardMax);
   const target = throttle > 0 ? forwardMax : throttle < 0 ? -reverseMax : 0;
   const acceleration = throttle === 0 ? carRules.coast : spec.acceleration;
@@ -137,11 +149,12 @@ export function stepCar(
   // The tyres take the sideways speed off: firmly while they hold, little once sliding
   // (a drift goes on while it is driven), least with the rear wheels locked.
   const tyres = carRules.grip;
-  const hold = handbrake
-    ? tyres.handbrake
-    : Math.abs(car.slip) > tyres.breakaway
-      ? tyres.slide
-      : tyres.hold;
+  const hold =
+    (handbrake
+      ? tyres.handbrake
+      : Math.abs(car.slip) > tyres.breakaway
+        ? tyres.slide
+        : tyres.hold) * surface.grip;
   car.slip -= clamp(car.slip, -hold * dt, hold * dt);
   const v = velocity(car);
   const hs = Math.sin(car.heading);
@@ -298,6 +311,8 @@ export class PredictedCar {
   private spec: CarSpec = carSpecs[0];
   private damage = 0;
   private impact = 0;
+  /** The ground under the car, when it is not the same everywhere (the grey-road experiment). */
+  surfaceAt: ((x: number, z: number) => GroundSurface) | null = null;
 
   /** @param start may carry the car's model and damage, as a frame's driver state does. */
   constructor(start: CarState & CarCondition) {
@@ -342,7 +357,15 @@ export class PredictedCar {
     while (this.accumulator >= simStep) {
       this.accumulator -= simStep;
       copy(this.state, this.previous);
-      const impact = stepCar(this.state, keys, simStep, collision, this.spec, this.damage);
+      const impact = stepCar(
+        this.state,
+        keys,
+        simStep,
+        collision,
+        this.spec,
+        this.damage,
+        this.surfaceAt?.(this.state.x, this.state.z)
+      );
       this.impact = Math.max(this.impact, impact);
       this.history.push({ ...this.state, step: ++this.step, keys });
       if (this.history.length > historySteps) this.history.shift();
@@ -416,7 +439,15 @@ export class PredictedCar {
       for (let i = base + 1; i < this.history.length; i++) {
         copy(replay, previous);
         const { step, keys } = this.history[i];
-        stepCar(replay, keys, simStep, this.collision, this.spec, this.damage);
+        stepCar(
+          replay,
+          keys,
+          simStep,
+          this.collision,
+          this.spec,
+          this.damage,
+          this.surfaceAt?.(replay.x, replay.z)
+        );
         this.history[i] = { ...replay, step, keys };
       }
       copy(replay, this.state);

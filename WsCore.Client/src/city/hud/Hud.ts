@@ -4,6 +4,7 @@ import { drawPixels } from './CityArt';
 import { fill, litSegments, segments, setFlag, setHidden, setText } from './Dom';
 import { credit, money, orderClock, streakBonus, countdown } from './Format';
 import { GaragePanel } from './GaragePanel';
+import { evacuationPrice } from './GarageRules';
 import { noticeIcon, toastFor, type NoticeContext } from './Notices';
 import { passenger } from './Streets';
 import { Toasts } from './Toasts';
@@ -73,6 +74,8 @@ export class Hud {
   private arrowDrawn = '';
   private readonly arrowText = this.arrow.querySelector<HTMLElement>('span')!;
   private readonly wrecked = document.querySelector<HTMLElement>('#wrecked')!;
+  private readonly evacuatePrice = document.querySelector<HTMLElement>('#evacuate output')!;
+  private shownEvacuation = -1;
   private readonly toasts = new Toasts(document.querySelector<HTMLElement>('#toasts')!);
   private readonly garage: GaragePanel;
   private profile: CityProfile | null = null;
@@ -86,6 +89,10 @@ export class Hud {
     hudActions: HudActions,
     private readonly placeName: PlaceName
   ) {
+    document.querySelector('#evacuate')!.addEventListener('click', () => {
+      hudActions.act(CityAction.Evacuate, 0);
+      hudActions.focusGame();
+    });
     document.querySelector('#order-cancel')!.addEventListener('click', () => {
       hudActions.act(CityAction.CancelOrder, 0);
       hudActions.focusGame();
@@ -169,7 +176,14 @@ export class Hud {
       );
     }
     const garage = driving && profile !== null && frame.atGarage;
-    setHidden(this.wrecked, !(driving && frame.damage >= 100) || garage);
+    const wrecked = driving && frame.damage >= 100 && !garage;
+    setHidden(this.wrecked, !wrecked);
+    // The tow's price follows the wallet: a tenth of it, at most 150, free when empty.
+    const price = wrecked && profile ? evacuationPrice(profile.money) : -1;
+    if (price >= 0 && price !== this.shownEvacuation) {
+      this.shownEvacuation = price;
+      setText(this.evacuatePrice, price > 0 ? money(price) : 'бесплатно');
+    }
 
     // The order.
     this.drawOrder(driving ? profile : null, frame.serverNow);

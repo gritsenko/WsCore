@@ -10,6 +10,7 @@ import {
   type CityWalker,
 } from './net/Wire';
 import { carSpec, impactDamage } from './Driving';
+import { evacuationPrice } from './hud/GarageRules';
 import { bay, cityMap } from './world/CityWorld';
 
 /** The district's geometry, as the server builds its traffic, sidewalks and order spots from it. */
@@ -191,6 +192,14 @@ export class SoloMock {
               amount: profile.damage[car.id] * car.repairPerPercent,
               arg: car.id,
             };
+      }
+      case CityAction.Evacuate: {
+        // The page puts the car back at the bay; the order goes, as on the server.
+        const price = evacuationPrice(profile.money);
+        const cargo = profile.orderId ? profile.orderKind : CargoKind.None;
+        profile.money -= price;
+        profile.orderId = 0;
+        return { kind: CityNoticeKind.Evacuated, amount: price, arg: cargo };
       }
       default:
         profile.orderId = 0;

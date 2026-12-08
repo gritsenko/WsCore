@@ -66,6 +66,8 @@ export enum CityAction {
   BuyAmmo = 9,
   /** The only player in the lobby starts at once. */
   RaceStartNow = 10,
+  /** A wrecked car is towed to the garage (`evacuationPrice`). */
+  Evacuate = 11,
 }
 
 /** 1 a passenger, 2 a parcel (0 = nothing, for a car's cargo). */
@@ -108,6 +110,8 @@ export enum CityNoticeKind {
   RaceHasOrder = 23,
   /** Arg = the weapon. */
   AmmoFull = 24,
+  /** Towed to the garage. Amount = the price paid; arg = the cargo given back to the pool. */
+  Evacuated = 25,
 }
 
 /** A pedestrian's state. */
