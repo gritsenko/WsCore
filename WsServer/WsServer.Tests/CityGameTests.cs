@@ -34,10 +34,10 @@ public class CityGameTests
         {
             var id = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(at));
             float F(int o) => BinaryPrimitives.ReadSingleLittleEndian(b.AsSpan(at + o));
-            var nameLength = b[at + 24];
+            var nameLength = b[at + 28];
             cars.Add(new Car(id, b[at + 4], b[at + 5], b[at + 6], b[at + 7], F(8), F(12), F(20),
-                Encoding.UTF8.GetString(b, at + 25, nameLength)));
-            at += 25 + nameLength;
+                Encoding.UTF8.GetString(b, at + 29, nameLength)));
+            at += 29 + nameLength;
         }
         int traffic = b[at];
         at += 1 + traffic * 18;
@@ -124,7 +124,7 @@ public class CityGameTests
         });
         await TestSupport.WaitUntil(() => Notices(conn, CityNotice.Delivered).Length > delivered);
         // Away from the spot, or the car standing there takes the next order.
-        await OnWorld(h, world => (world.Find(car)!.X, world.Find(car)!.Z) = (-39, 50));
+        await OnWorld(h, world => (world.Find(car)!.X, world.Find(car)!.Z) = CityMap.Bay(8));
         return BinaryPrimitives.ReadInt32LittleEndian(Notices(conn, CityNotice.Delivered).Last().AsSpan(2));
     }
 
@@ -200,7 +200,8 @@ public class CityGameTests
         await OnWorld(h, world =>
         {
             var driver = world.Find(CarOf(a))!;
-            (driver.X, driver.Z, driver.Speed) = (-16, 44, 0);
+            var (minX, maxX, minZ, maxZ) = CityMap.Garage;
+            (driver.X, driver.Z, driver.Speed) = ((minX + maxX) / 2, (minZ + maxZ) / 2, 0);
             driver.Profile.Money = 900;
             driver.Profile.Revision++;
         });

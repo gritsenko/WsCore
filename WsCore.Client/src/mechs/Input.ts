@@ -44,7 +44,7 @@ export function stickVector(
  * The classic left stick: it appears wherever the thumb lands in its zone (the left of the
  * screen) and follows that thumb until it lets go; at rest it waits in its corner.
  */
-class FloatingStick {
+export class FloatingStick {
   x = 0;
   y = 0;
   private pointer = -1;

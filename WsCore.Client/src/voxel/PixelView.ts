@@ -4,8 +4,16 @@ import * as THREE from 'three';
 export const unitsPerPixel = 0.125;
 /** The low-resolution picture's short side aims at this many pixels. */
 const targetShortSide = 300;
-const yaw = Math.PI / 4;
-const pitch = (42 * Math.PI) / 180;
+
+/** Which way the camera looks: the default is the classic diagonal view from above. */
+export interface ViewAngle {
+  /** Turn around the vertical, radians: 0 = looking north (−z), screen up = north. */
+  yaw: number;
+  /** Height above the horizon, radians: π/2 = straight down. */
+  pitch: number;
+}
+
+const diagonal: ViewAngle = { yaw: Math.PI / 4, pitch: (42 * Math.PI) / 180 };
 
 /**
  * Draws a scene as crisp pixel art that still scrolls smoothly.
@@ -27,6 +35,8 @@ export class PixelView {
   private readonly blitScene = new THREE.Scene();
   private readonly blitCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly blit: THREE.ShaderMaterial;
+  readonly yaw: number;
+  readonly pitch: number;
   private readonly snapped = new THREE.Vector3();
   private readonly offset = new THREE.Vector2();
   private scale = 1;
@@ -38,11 +48,16 @@ export class PixelView {
   /**
    * @param shortSide how many low-resolution pixels the picture's short side aims at (fewer =
    * bigger pixels, a closer view).
+   * @param angle which way the camera looks (the diagonal view by default).
    */
   constructor(
     private readonly container: HTMLElement,
-    private readonly shortSide = targetShortSide
+    private readonly shortSide = targetShortSide,
+    angle: ViewAngle = diagonal
   ) {
+    const { yaw, pitch } = angle;
+    this.yaw = yaw;
+    this.pitch = pitch;
     this.renderer = new THREE.WebGLRenderer({
       antialias: false,
       powerPreference: 'high-performance',

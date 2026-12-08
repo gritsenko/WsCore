@@ -29,15 +29,22 @@ import {
   harmlessImpact,
   mapCollision,
   PredictedCar,
+  velocity,
   type Collision,
 } from './Driving';
-import { edgeArrow, nearest, type Rect } from './hud/Arrow';
+import { nearest, ringArrow } from './hud/Arrow';
 import { garageSpeed, inZone } from './hud/GarageRules';
+import { cityUnit, installArt } from './hud/CityArt';
 import { Hud } from './hud/Hud';
+import { placeName } from './hud/Streets';
+import { SkidMarks } from './render/SkidMarks';
+import { Suspension } from './render/Suspension';
+import { TouchDrive, type GroundAxes } from './TouchDrive';
 import { Minimap, type MapDot } from './hud/Minimap';
 import { TrafficViews, WalkerViews } from './render/Actors';
 import { Markers } from './render/Markers';
 import { PixelView, unitsPerPixel } from '../voxel/PixelView';
+import { cameraAngle } from './Camera';
 import { Smoke } from '../voxel/Smoke';
 import { ghostMaterial, voxelGeometry, voxelMaterial, xrayMaterial } from '../voxel/VoxelMaterial';
 import { SoloMock } from './SoloMock';
@@ -45,7 +52,8 @@ import { CarLook, carMesh, damageStep, playerLook } from './world/CarModel';
 import type { MeshData } from '../voxel/Mesher';
 import { markerColors, MarkerIcon } from './world/MarkerModel';
 import { carPaint } from './world/Paint';
-import { buildCity, cityMap, garageZone, type CityMeshes } from './world/CityWorld';
+import { bay, buildCity, cityMap, garageZone, type CityMeshes } from './world/CityWorld';
+import '@fontsource/tiny5/400.css';
 import './city.css';
 
 const keyboard = new Map([
@@ -59,8 +67,14 @@ const keyboard = new Map([
   ['ArrowRight', DriveKey.Right],
   ['Space', DriveKey.Handbrake],
 ]);
-/** Where the sun comes from: high, from the back left, so shadows fall to the lower right. */
-const sunDirection = new THREE.Vector3(-0.42, 0.82, -0.12).normalize();
+/** The picture's short side in low-resolution pixels (fewer = closer, bigger pixels). */
+const viewPixels = 280;
+
+/**
+ * Where the sun comes from: a low dusk sun from the back left, through smog, so shadows
+ * fall long to the lower right — not so low that the towers drown the streets.
+ */
+const sunDirection = new THREE.Vector3(-0.5, 0.72, -0.2).normalize();
 const shadowMapSize = 2048;
 /** No snapshot for this long counts as a stalled link (the server drops keys after 400 ms). */
 const stallMs = 400;
@@ -99,8 +113,14 @@ function saveName(name: string): void {
   }
 }
 
+/** Where the body rocks on its springs: this high over the wheels' bottom. */
+const suspensionPivot = 0.6;
+
 interface CarView {
   group: THREE.Group;
+  /** Inside `group`: the body and its x-ray, tilted by the suspension. */
+  chassis: THREE.Group;
+  suspension: Suspension;
   body: THREE.Mesh;
   xray: THREE.Mesh;
   color: number;
@@ -119,15 +139,16 @@ function start(status: HTMLElement, world: CityMeshes): void {
   const viewport = document.querySelector<HTMLElement>('#viewport')!;
   const tags = document.querySelector<HTMLElement>('#tags')!;
   const speed = document.querySelector<HTMLOutputElement>('#speed')!;
-  const view = new PixelView(viewport);
+  const view = new PixelView(viewport, viewPixels, cameraAngle());
   const canvas = view.renderer.domElement;
   canvas.tabIndex = 0;
   canvas.addEventListener('pointerdown', () => canvas.focus());
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x3d6b2c);
-  scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x6a5a44, 1.45));
-  const sun = new THREE.DirectionalLight(0xfff0d4, 2.7);
+  // Smoggy dusk, but readable: a warm hazy sky light, a warm ground bounce, a low sun.
+  scene.background = new THREE.Color(0x4a3c38);
+  scene.add(new THREE.HemisphereLight(0xe0d0c8, 0x5a4a44, 1.7));
+  const sun = new THREE.DirectionalLight(0xffdcb8, 2.4);
   sun.castShadow = true;
   sun.shadow.mapSize.set(shadowMapSize, shadowMapSize);
   sun.shadow.bias = -0.0004;
@@ -172,12 +193,13 @@ function start(status: HTMLElement, world: CityMeshes): void {
   const markers = new Markers(scene, tags, material, world.groundTop);
   const smoke = new Smoke(scene);
 
+  const skids = new SkidMarks(scene, world.groundTop);
+
   const held = new Set<string>();
-  const touching = new Map<number, HTMLButtonElement>();
+  const touch = new TouchDrive();
   const reset = () => {
     held.clear();
-    for (const button of touching.values()) delete button.dataset.held;
-    touching.clear();
+    touch.release();
   };
   window.addEventListener('keydown', event => {
     if (!keyboard.has(event.code) || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -188,19 +210,6 @@ function start(status: HTMLElement, world: CityMeshes): void {
   window.addEventListener('keyup', event => held.delete(event.code));
   window.addEventListener('blur', reset);
   document.addEventListener('visibilitychange', reset);
-  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-drive]')) {
-    button.addEventListener('pointerdown', event => {
-      button.setPointerCapture(event.pointerId);
-      touching.set(event.pointerId, button);
-      button.dataset.held = '';
-    });
-    const release = (event: PointerEvent) => {
-      touching.delete(event.pointerId);
-      if (![...touching.values()].includes(button)) delete button.dataset.held;
-    };
-    button.addEventListener('lostpointercapture', release);
-  }
-
   const cars = new Map<number, CarView>();
   const playback = new CityPlayback();
   const query = new URLSearchParams(location.search);
@@ -260,17 +269,21 @@ function start(status: HTMLElement, world: CityMeshes): void {
     markers.setDestination(next.orderId ? { x: next.orderX, z: next.orderZ } : null);
   }
 
-  const hud = new Hud(main, {
-    act(action: CityAction, arg: number) {
-      if (solo) {
-        onNotice(solo.act(action, arg, performance.now()));
-        onProfile(solo.profile);
-      } else {
-        send(writeAction(action, arg));
-      }
+  const hud = new Hud(
+    main,
+    {
+      act(action: CityAction, arg: number) {
+        if (solo) {
+          onNotice(solo.act(action, arg, performance.now()));
+          onProfile(solo.profile);
+        } else {
+          send(writeAction(action, arg));
+        }
+      },
+      focusGame: () => canvas.focus(),
     },
-    focusGame: () => canvas.focus(),
-  });
+    (x, z) => placeName(x, z, cityMap)
+  );
   const minimap = new Minimap(document.querySelector<HTMLCanvasElement>('#minimap')!, {
     ...cityMap,
     garage: garageZone,
@@ -285,7 +298,11 @@ function start(status: HTMLElement, world: CityMeshes): void {
     body.renderOrder = 2;
     body.castShadow = true;
     body.receiveShadow = true;
-    group.add(xray, body);
+    const chassis = new THREE.Group();
+    chassis.position.y = suspensionPivot;
+    xray.position.y = body.position.y = -suspensionPivot;
+    chassis.add(xray, body);
+    group.add(chassis);
     scene.add(group);
     let tag: HTMLElement | null = null;
     if (id !== localId) {
@@ -296,6 +313,8 @@ function start(status: HTMLElement, world: CityMeshes): void {
     }
     const car: CarView = {
       group,
+      chassis,
+      suspension: new Suspension(),
       body,
       xray,
       color,
@@ -363,6 +382,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
       traffic.clear();
       walkers.clear();
       smoke.clear();
+      skids.clear();
       localId = clientId;
       playback.reset();
     }
@@ -467,7 +487,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
     return Math.max(depth, traffic.depth(x, z, trafficAhead));
   };
 
-  const focus = new THREE.Vector3(-39, 0, 45);
+  const focus = new THREE.Vector3(bay(0).x, 0, bay(0).z);
   const shaken = new THREE.Vector3();
   const goal = new THREE.Vector3();
   const lead = new THREE.Vector3();
@@ -475,7 +495,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
   const point = new THREE.Vector3();
   const screen = { x: 0, y: 0 };
   const from = { x: 0, y: 0 };
-  const coarse = matchMedia('(any-pointer: coarse)');
+  const ground: GroundAxes = { rightX: 1, rightZ: 0, upX: 0, upZ: -1 };
   let lastSent = -Infinity;
   let previousKeys = 0;
   let previousFrame = performance.now();
@@ -483,7 +503,6 @@ function start(status: HTMLElement, world: CityMeshes): void {
   let frames = 0;
   let lastSolo = -Infinity;
   let garageWasOpen = false;
-  let panels: Rect[] = [];
   const garageCentre = {
     x: (garageZone.minX + garageZone.maxX) / 2,
     z: (garageZone.minZ + garageZone.maxZ) / 2,
@@ -495,7 +514,17 @@ function start(status: HTMLElement, world: CityMeshes): void {
     frames++;
     let keys = 0;
     for (const code of held) keys |= keyboard.get(code) ?? 0;
-    for (const button of touching.values()) keys |= Number(button.dataset.drive);
+    const ownPose = cars.get(localId)?.pose;
+    if (!hud.garageOpen) {
+      // The touch stick shows a way on the screen: the car's keys follow from where it points.
+      const rl = Math.hypot(view.right.x, view.right.z) || 1;
+      const bl = Math.hypot(view.back.x, view.back.z) || 1;
+      ground.rightX = view.right.x / rl;
+      ground.rightZ = view.right.z / rl;
+      ground.upX = -view.back.x / bl;
+      ground.upZ = -view.back.z / bl;
+      keys |= touch.keys(ground, ownPose?.heading ?? 0, ownPose?.speed ?? 0);
+    }
     // A change goes at once (at most one message per 25 ms — the socket allows 60 a second),
     // and the keys are repeated every 100 ms: the server forgets them after 0.4 s of silence.
     if (ownCar !== 0 && socket?.open && now - lastSent >= (keys !== previousKeys ? 25 : 100)) {
@@ -569,7 +598,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
         entrySolo.hidden = false;
       }
     }
-    speed.value = String(online && own ? Math.round(Math.abs(own.pose.speed) * 3.6) : 0);
+    speed.value = String(online && own ? Math.round(velocity(own.pose) * 3.6) : 0);
 
     // The camera is locked to the car's pixel-snapped position, so the car itself never
     // shimmers against the screen (the world scrolls in whole pixels instead, as in a
@@ -598,14 +627,22 @@ function start(status: HTMLElement, world: CityMeshes): void {
       car.group.position.set(car.pose.x, car.y, car.pose.z);
       view.snap(car.group.position);
       car.group.rotation.y = -car.pose.heading;
+      car.suspension.update(car.pose.heading, car.pose.speed, seconds);
+      car.chassis.rotation.set(car.suspension.pitch, 0, car.suspension.roll);
       car.group.visible = id === localId || online;
-      if (car.group.visible)
+      if (car.group.visible) {
         smoke.emit(car.pose.x, car.y, car.pose.z, car.pose.heading, car.damage, seconds);
+        const { x, z, heading, speed: ahead, slip = 0 } = car.pose;
+        // Only the own car's handbrake is known here; others mark by how they slide.
+        const handbrake = id === localId && (keys & DriveKey.Handbrake) !== 0;
+        skids.car(id, x, z, heading, ahead, slip, handbrake);
+      }
     }
     traffic.update(renderTime, seconds, view, online);
     walkers.update(renderTime, now, view, online);
     markers.update(now, view, online);
     smoke.update(seconds, view);
+    skids.update(seconds);
 
     // The shadow box follows the view, moved in whole shadow texels so shadows don't crawl.
     const half = Math.ceil(view.viewSpan * 0.62 + 12);
@@ -645,22 +682,16 @@ function start(status: HTMLElement, world: CityMeshes): void {
     const driving = online && own !== undefined;
     const damage = own ? own.damage : 0;
     const atGarage =
-      driving &&
-      inZone(own.pose.x, own.pose.z, garageZone) &&
-      Math.abs(own.pose.speed) < garageSpeed;
+      driving && inZone(own.pose.x, own.pose.z, garageZone) && velocity(own.pose) < garageSpeed;
     hud.update({
       now,
       serverNow: clock,
       driving,
       damage,
-      paint: own?.color ?? carPaint(0, 0),
       atGarage,
     });
-    if (hud.garageOpen && !garageWasOpen) {
-      // On phones the sheet covers the buttons: let go of whatever was held on them.
-      for (const button of touching.values()) delete button.dataset.held;
-      touching.clear();
-    }
+    // On phones the sheet covers the controls: let go of whatever was held on them.
+    if (hud.garageOpen && !garageWasOpen) touch.release();
     garageWasOpen = hud.garageOpen;
 
     // The arrow: to the destination while carrying, to the garage with a wreck, else to the
@@ -676,15 +707,8 @@ function start(status: HTMLElement, world: CityMeshes): void {
     if (target && own) {
       view.toScreen(point.set(own.pose.x, own.y, own.pose.z), from);
       view.toScreen(point.set(target.x, world.groundTop(target.x, target.z) + 2, target.z), screen);
-      if (frames % 20 === 1) panels = hud.panels();
-      const arrow = edgeArrow(
-        from,
-        screen,
-        viewport.clientWidth,
-        viewport.clientHeight,
-        { left: 30, right: 30, top: 30, bottom: coarse.matches ? 104 : 56 },
-        panels
-      );
+      // On a ring round the car, clear of the screen's edges by the arrow and its label.
+      const arrow = ringArrow(from, screen, viewport.clientWidth, viewport.clientHeight, 64);
       hud.setArrow({
         ...arrow,
         distance: Math.hypot(target.x - own.pose.x, target.z - own.pose.z),
@@ -717,6 +741,16 @@ function start(status: HTMLElement, world: CityMeshes): void {
   }
   requestAnimationFrame(draw);
 }
+
+// The HUD's pixel art and its unit: whole device pixels, re-measured when the window changes.
+installArt(document.documentElement);
+const applyUnit = () => {
+  const dpr = window.devicePixelRatio || 1;
+  const unit = cityUnit(dpr, Math.min(innerWidth, innerHeight)) / dpr;
+  document.documentElement.style.setProperty('--u', `${unit}px`);
+};
+applyUnit();
+addEventListener('resize', applyUnit);
 
 const status = document.querySelector<HTMLElement>('#status')!;
 status.textContent = 'Строим город…';

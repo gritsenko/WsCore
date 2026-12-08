@@ -1,6 +1,6 @@
 /**
- * The minimap looks at the district the way the game's camera does: turned 45°, so "up" on
- * the map is "up" on the screen. The square district becomes a diamond that fills the map.
+ * The minimap looks at the district the way the game's camera does: north (−z) up, so "up"
+ * on the map is "up" on the screen. The square district fills the map.
  */
 export function toMinimap(
   x: number,
@@ -8,8 +8,8 @@ export function toMinimap(
   size: number,
   limit: number
 ): { x: number; y: number } {
-  const scale = size / (4 * limit);
-  return { x: size / 2 + (x - z) * scale, y: size / 2 + (x + z) * scale };
+  const scale = size / (2 * limit);
+  return { x: size / 2 + x * scale, y: size / 2 + z * scale };
 }
 
 /** The world point under a minimap pixel's centre (the inverse of `toMinimap`). */
@@ -19,10 +19,8 @@ export function fromMinimap(
   size: number,
   limit: number
 ): { x: number; z: number } {
-  const scale = size / (4 * limit);
-  const a = (px - size / 2) / scale;
-  const b = (py - size / 2) / scale;
-  return { x: (a + b) / 2, z: (b - a) / 2 };
+  const scale = size / (2 * limit);
+  return { x: (px - size / 2) / scale, z: (py - size / 2) / scale };
 }
 
 export interface MapBox {

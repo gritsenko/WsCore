@@ -1,0 +1,7 @@
+Use your image generation tool. Look at ref.png in this directory for the art style (a gritty retro-futurist pixel-art taxi game HUD: rusty dark metal, warm orange/amber/yellow accents, dark outlines).
+Generate ONE image: an icon sprite sheet of 12 pixel-art game HUD icons, arranged in a strict 4 columns x 3 rows grid, each icon centred in its own cell with lots of empty space between icons. Background must be a flat solid pure magenta (#FF00FF) everywhere, no gradients, no shadows on the background, no grid lines, no text, no labels.
+Each icon: chunky pixel art as if drawn on a 16x16 pixel grid (big visible square pixels, no anti-aliasing), a 1-pixel near-black outline, limited warm palette (amber #f0b43c, orange #d6782a, cream #f4ecd2, rust #8f5232, steel grey #6b6a5a, plus small accents of green #6fdc6a, red #e2573f, cyan #6fc3ea).
+Row 1: (1) a stack of gold coins, (2) a stopwatch, (3) a speedometer dial with needle, (4) a small car with a crash spark/star (impact).
+Row 2: (5) a wrench, (6) a cardboard parcel box with tape, (7) a passenger: head and shoulders silhouette, (8) a radio antenna tower emitting signal waves.
+Row 3: (9) a garage building with a door, (10) a yellow taxi car seen from the front with a roof sign, (11) a checkered finish flag, (12) a flame.
+Save the final PNG as icons.png in the current directory.

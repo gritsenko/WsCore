@@ -2,9 +2,9 @@ import { fromMinimap, terrainAt, toMinimap, type MapLayout, type Terrain } from 
 
 const terrainColors: Record<Terrain, [number, number, number, number]> = {
   outside: [0, 0, 0, 0],
-  ground: [0x3b, 0x5a, 0x34, 255],
-  road: [0x5a, 0x5d, 0x66, 255],
-  building: [0x1f, 0x27, 0x29, 255],
+  ground: [0x3a, 0x34, 0x31, 255],
+  road: [0x5e, 0x5c, 0x62, 255],
+  building: [0x18, 0x17, 0x1a, 255],
   garage: [0x6f, 0xc3, 0xea, 255],
 };
 
@@ -84,10 +84,9 @@ export class Minimap {
       this.dot(own.x, own.z, 5, '#141d1d');
       this.dot(own.x, own.z, 3, '#ffffff');
       // The nose: a pixel or two ahead of the car.
-      const reach = (2.5 * 4 * this.map.limit) / 72;
+      const reach = (3 * 2 * this.map.limit) / 72;
       const dx = Math.sin(own.heading);
       const dz = -Math.cos(own.heading);
-      // One map pixel is 1/√2 of that along a world axis: go further so the nose shows.
       this.dot(own.x + dx * reach, own.z + dz * reach, 2, '#efb653');
     }
   }

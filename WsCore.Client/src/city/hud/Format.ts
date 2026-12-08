@@ -1,8 +1,14 @@
-/** «1 250 ₽»: whole roubles, thousands apart (a no-break space, so the sum never wraps). */
+/**
+ * Stands for the credit coin in HUD text: `Dom.setText` draws it as the coin icon. The city's
+ * money is credits, not roubles.
+ */
+export const credit = '¤';
+
+/** «1 250 ¤»: whole credits, thousands apart (a no-break space, so the sum never wraps). */
 export function money(amount: number): string {
   const whole = Math.round(amount);
   const digits = String(Math.abs(whole)).replace(/\B(?=(\d{3})+$)/g, '\u00a0');
-  return `${whole < 0 ? '−' : ''}${digits}\u00a0₽`;
+  return `${whole < 0 ? '−' : ''}${digits}\u00a0${credit}`;
 }
 
 /** «1:05» for what is left of a timer, rounded up so it reads 0:00 only when it is over. */

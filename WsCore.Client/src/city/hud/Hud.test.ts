@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CargoKind, CityNoticeKind, cityTipFlag, type CityProfile } from '../net/Wire';
 import { carSpecs } from '../Driving';
-import { edgeArrow, nearest } from './Arrow';
+import { arrowRows, arrowSize, nearest, ringArrow } from './Arrow';
 import { countdown, money, orderClock, streakBonus } from './Format';
 import { carOffer, carPerk, carStats, inZone, repairOffer } from './GarageRules';
 import { fromMinimap, terrainAt, toMinimap, type MapLayout } from './MinimapMath';
@@ -28,11 +28,11 @@ const profile = (changes: Partial<CityProfile> = {}): CityProfile => ({
 });
 
 describe('city hud: formats', () => {
-  it('writes money in whole roubles with the thousands apart', () => {
-    expect(money(0)).toBe('0\u00a0₽');
-    expect(money(84)).toBe('84\u00a0₽');
-    expect(money(1250)).toBe('1\u00a0250\u00a0₽');
-    expect(money(1234567.4)).toBe('1\u00a0234\u00a0567\u00a0₽');
+  it('writes money in whole credits with the thousands apart', () => {
+    expect(money(0)).toBe('0\u00a0¤');
+    expect(money(84)).toBe('84\u00a0¤');
+    expect(money(1250)).toBe('1\u00a0250\u00a0¤');
+    expect(money(1234567.4)).toBe('1\u00a0234\u00a0567\u00a0¤');
   });
 
   it('counts a timer down, rounding up', () => {
@@ -60,42 +60,51 @@ describe('city hud: formats', () => {
 });
 
 describe('city hud: the arrow', () => {
-  const insets = { left: 30, right: 30, top: 100, bottom: 60 };
-  const from = { x: 200, y: 300 };
+  const from = { x: 500, y: 400 };
 
-  it('is not needed while the target is on screen', () => {
-    expect(edgeArrow(from, { x: 250, y: 320 }, 400, 600, insets).inside).toBe(true);
+  it('is not needed while the target is within the ring round the car', () => {
+    const arrow = ringArrow(from, { x: 560, y: 420 }, 1000, 800, 40);
+    expect(arrow.inside).toBe(true);
   });
 
-  it('sits on the edge towards a target off screen and points at it', () => {
-    const right = edgeArrow(from, { x: 1200, y: 300 }, 400, 600, insets);
-    expect(right).toMatchObject({ inside: false, x: 370, y: 300 });
+  it('sits on the ring towards a target out of it and points at it', () => {
+    // 800 high: the ring is 0.42 × 800 = 336 round the car (the room is 360 − 40 = 360).
+    const right = ringArrow(from, { x: 3000, y: 400 }, 1000, 800, 40);
+    expect(right.inside).toBe(false);
+    expect(right.radius).toBeCloseTo(336);
+    expect(right.x).toBeCloseTo(836);
+    expect(right.y).toBeCloseTo(400);
     expect(right.angle).toBeCloseTo(0);
-    const up = edgeArrow(from, { x: 200, y: -900 }, 400, 600, insets);
-    expect(up).toMatchObject({ inside: false, x: 200, y: 100 });
+    const up = ringArrow(from, { x: 500, y: -900 }, 1000, 800, 40);
+    expect(up.y).toBeCloseTo(64);
     expect(up.angle).toBeCloseTo(-Math.PI / 2);
-    const corner = edgeArrow(from, { x: -800, y: 1300 }, 400, 600, insets);
-    expect(corner.x).toBeCloseTo(30);
-    expect(corner.y).toBeCloseTo(470);
+    const corner = ringArrow(from, { x: -2000, y: 2900 }, 1000, 800, 40);
+    expect(Math.hypot(corner.x - from.x, corner.y - from.y)).toBeCloseTo(336);
     expect(corner.angle).toBeCloseTo((3 * Math.PI) / 4);
   });
 
-  it('keeps out of the margins even for a target that is on screen under a panel', () => {
-    const arrow = edgeArrow(from, { x: 200, y: 40 }, 400, 600, insets);
-    expect(arrow).toMatchObject({ inside: false, x: 200, y: 100 });
+  it('keeps the ring on screen for a car near an edge, down to a smallest ring', () => {
+    const near = ringArrow({ x: 500, y: 300 }, { x: 500, y: -2000 }, 1000, 800, 40);
+    expect(near.radius).toBeCloseTo(260);
+    const edge = ringArrow({ x: 500, y: 20 }, { x: 500, y: -2000 }, 1000, 800, 40);
+    expect(edge.radius).toBeCloseTo(0.22 * 800);
   });
 
-  it('stops short of a panel in a corner', () => {
-    const panel = { left: 300, top: 0, right: 400, bottom: 250 };
-    // Up and to the right, the line would end on the panel: the arrow waits at its edge.
-    const arrow = edgeArrow(from, { x: 500, y: 0 }, 400, 600, insets, [panel]);
-    expect(arrow.inside).toBe(false);
-    expect(arrow.x).toBeCloseTo(300);
-    expect(arrow.y).toBeCloseTo(200);
-    // A target on screen but under the panel still gets an arrow.
-    expect(edgeArrow(from, { x: 350, y: 150 }, 400, 600, insets, [panel]).inside).toBe(false);
-    // A line that misses the panel is not changed by it.
-    expect(edgeArrow(from, { x: 1200, y: 300 }, 400, 600, insets, [panel]).x).toBe(370);
+  it('draws the arrow as square pixels for its direction: outlined, pointing the way', () => {
+    const right = arrowRows(0);
+    expect(right).toHaveLength(arrowSize);
+    expect(right.every(row => row.length === arrowSize)).toBe(true);
+    const middle = right[(arrowSize - 1) / 2];
+    // The tip is on the right of the middle row, the tail on its left; an outline round both.
+    expect(middle.lastIndexOf('f')).toBeGreaterThan(middle.lastIndexOf('o') - 2);
+    expect(middle.indexOf('o')).toBeLessThan(middle.indexOf('f'));
+    expect(middle.indexOf('f')).toBeLessThan(3);
+    // Pointing down: the same picture turned a quarter, within a pixel.
+    const down = arrowRows(Math.PI / 2);
+    const column = down.map(row => row[(arrowSize - 1) / 2]).join('');
+    expect(column.replace(/s/g, 'f')).toBe(middle.replace(/s/g, 'f'));
+    // The fill has a shaded half.
+    expect(right.join('')).toContain('s');
   });
 
   it('picks the nearest order', () => {
@@ -117,12 +126,12 @@ describe('city hud: the minimap', () => {
     garage: { minX: -25, maxX: -7, minZ: 41, maxZ: 47 },
   };
 
-  it('turns the district like the camera: its corners touch the middles of the sides', () => {
+  it('shows the district north up, like the camera: it fills the map', () => {
     expect(toMinimap(0, 0, 72, 63)).toEqual({ x: 36, y: 36 });
-    expect(toMinimap(-63, -63, 72, 63)).toEqual({ x: 36, y: 0 }); // far corner: top
-    expect(toMinimap(63, 63, 72, 63)).toEqual({ x: 36, y: 72 }); // near corner: bottom
-    expect(toMinimap(63, -63, 72, 63)).toEqual({ x: 72, y: 36 });
-    expect(toMinimap(-63, 63, 72, 63)).toEqual({ x: 0, y: 36 });
+    expect(toMinimap(-63, -63, 72, 63)).toEqual({ x: 0, y: 0 }); // north-west: top left
+    expect(toMinimap(63, 63, 72, 63)).toEqual({ x: 72, y: 72 }); // south-east: bottom right
+    expect(toMinimap(63, -63, 72, 63)).toEqual({ x: 72, y: 0 });
+    expect(toMinimap(0, 63, 72, 63)).toEqual({ x: 36, y: 72 }); // south: bottom
   });
 
   it('maps a pixel back to the world', () => {
@@ -155,23 +164,23 @@ describe('city hud: notices', () => {
   it('names the amounts', () => {
     const delivered = { kind: CityNoticeKind.Delivered, amount: 84, arg: CargoKind.Passenger };
     expect(toastFor({ ...delivered, arg: CargoKind.Passenger | cityTipFlag })).toEqual({
-      text: '+84\u00a0₽ · чаевые',
+      text: '+84\u00a0¤ · чаевые',
       tone: 'good',
     });
     expect(toastFor(delivered, { tipped: true })).toEqual({
-      text: '+84\u00a0₽ · чаевые',
+      text: '+84\u00a0¤ · чаевые',
       tone: 'good',
     });
-    expect(toastFor(delivered)?.text).toBe('+84\u00a0₽ · доставлено');
+    expect(toastFor(delivered)?.text).toBe('+84\u00a0¤ · доставлено');
     expect(toastFor({ kind: CityNoticeKind.PedestrianFine, amount: 50, arg: 0 })).toEqual({
-      text: 'Штраф 50\u00a0₽ — осторожнее с пешеходами',
+      text: 'Штраф 50\u00a0¤ — осторожнее с пешеходами',
       tone: 'bad',
     });
     expect(toastFor({ kind: CityNoticeKind.Crash, amount: 7, arg: 0 })?.text).toBe(
       'Удар! Урон +7 %'
     );
     expect(toastFor({ kind: CityNoticeKind.Bought, amount: 800, arg: 1 })?.text).toBe(
-      'Куплена: Фургон «Груз» · −800\u00a0₽'
+      'Куплена: Фургон «Атлант» · −800\u00a0¤'
     );
     expect(toastFor({ kind: CityNoticeKind.OrderTaken, amount: 0, arg: 2 })?.text).toContain(
       'Посылка'
@@ -185,7 +194,7 @@ describe('city hud: notices', () => {
       'Страховка: −30 % урона бесплатно'
     );
     expect(toastFor({ kind: CityNoticeKind.NotEnoughMoney, amount: 240, arg: 0 })?.text).toBe(
-      'Не хватает денег — нужно 240\u00a0₽'
+      'Не хватает денег — нужно 240\u00a0¤'
     );
   });
 });
@@ -199,7 +208,7 @@ describe('city hud: the garage', () => {
     expect(carOffer(p, taxi)).toEqual({ kind: 'select', label: 'Выбрать' });
     expect(carOffer(p, sports)).toEqual({
       kind: 'buy',
-      label: 'Купить · 3\u00a0000\u00a0₽',
+      label: 'Купить · 3\u00a0000\u00a0¤',
       affordable: false,
     });
     expect(carOffer(profile({ money: 800 }), van)).toMatchObject({ kind: 'buy', affordable: true });
@@ -208,7 +217,7 @@ describe('city hud: the garage', () => {
   it('prices a repair by the damage and the car', () => {
     expect(repairOffer(profile())).toMatchObject({ enabled: false, label: 'Машина цела' });
     expect(repairOffer(profile({ money: 500, damage: [40, 0, 0] }))).toEqual({
-      label: 'Отремонтировать за 120\u00a0₽',
+      label: 'Отремонтировать за 120\u00a0¤',
       enabled: true,
       cost: 120,
     });
@@ -219,7 +228,7 @@ describe('city hud: the garage', () => {
   it('repairs as far as the money goes, and the taxi to 50 % for nothing', () => {
     const van = profile({ money: 31, ownedCars: 0b011, selectedCar: 1, damage: [0, 80, 0] });
     expect(repairOffer(van)).toEqual({
-      label: 'Починить на 10 % за 30\u00a0₽',
+      label: 'Починить на 10 % за 30\u00a0¤',
       enabled: true,
       cost: 30,
     });

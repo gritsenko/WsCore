@@ -5,6 +5,8 @@ export interface CarPose {
   z: number;
   heading: number;
   speed: number;
+  /** Sideways speed (a drift), + to the car's right. */
+  slip?: number;
 }
 
 interface CarSample {
@@ -72,6 +74,7 @@ export class CarSnapshots {
       pose.z = a.pose.z;
       pose.heading = a.pose.heading;
       pose.speed = a.pose.speed;
+      pose.slip = a.pose.slip ?? 0;
       return;
     }
 
@@ -81,5 +84,7 @@ export class CarSnapshots {
     pose.z = a.pose.z + (b.pose.z - a.pose.z) * f;
     pose.heading = a.pose.heading + Math.atan2(Math.sin(turn), Math.cos(turn)) * f;
     pose.speed = a.pose.speed + (b.pose.speed - a.pose.speed) * f;
+    const slip = a.pose.slip ?? 0;
+    pose.slip = slip + ((b.pose.slip ?? 0) - slip) * f;
   }
 }

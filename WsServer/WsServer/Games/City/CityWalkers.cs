@@ -1,14 +1,14 @@
 namespace WsServer.Games;
 
 /// <summary>
-/// Pedestrians: they walk the sidewalks round the four inner blocks and now and then cross
-/// to the next block at a corner. Not an obstacle for the driving physics — a fast car
+/// Pedestrians: they walk the sidewalks round the blocks between the road axes and now and
+/// then cross to the next block at a corner. Not an obstacle for the driving physics — a fast car
 /// knocks one down (the driver is fined once per fall), from a slow one they jump aside.
 /// Tick thread only; all randomness comes from the given <see cref="Random"/>.
 /// </summary>
 public sealed class CityWalkers
 {
-    public const int DefaultCount = 14;
+    public const int DefaultCount = 20;
     public const byte Walking = 0, Standing = 1, Down = 2, WaitingForTaxi = 3;
     public const float WalkSpeed = 1.4f;
     /// <summary>A car's centre this close touches a pedestrian.</summary>
@@ -16,17 +16,24 @@ public sealed class CityWalkers
     /// <summary>Faster than this knocks down; slower, the pedestrian gets out of the way.</summary>
     public const float HitSpeed = 8;
     public const float DownSeconds = 3;
-    /// <summary>The sidewalk's line, from the road's axis.</summary>
-    public const float Sidewalk = 8.1f;
-    private const float FarSide = CityMap.Block - Sidewalk;
+    /// <summary>The sidewalk's line, from the road's axis: the inner part of the sidewalk.</summary>
+    public static readonly float Sidewalk = CityMap.RoadHalf + CityMap.Sidewalk * 0.75f;
+    /// <summary>Blocks along each axis: the gaps between the road axes.</summary>
+    public static readonly int Blocks = CityMap.RoadCenters.Count - 1;
     private const float CrossChance = 0.25f;
     private const float Radius = 0.4f;
 
-    /// <summary>A corner of a block's sidewalk: which block (±1, ±1) and which of its corners (near the centre or far).</summary>
-    internal readonly record struct Corner(int BlockX, int BlockZ, bool FarX, bool FarZ)
+    /// <summary>
+    /// A corner of a block's sidewalk: which block (0 … <see cref="Blocks"/> − 1 on each
+    /// axis) and which of its corners (on the side of the higher axis or the lower one).
+    /// </summary>
+    internal readonly record struct Corner(int BlockX, int BlockZ, bool HighX, bool HighZ)
     {
-        public float X => BlockX * (FarX ? FarSide : Sidewalk);
-        public float Z => BlockZ * (FarZ ? FarSide : Sidewalk);
+        public float X => Line(BlockX, HighX);
+        public float Z => Line(BlockZ, HighZ);
+
+        private static float Line(int block, bool high) =>
+            high ? CityMap.RoadCenters[block + 1] - Sidewalk : CityMap.RoadCenters[block] + Sidewalk;
     }
 
     public sealed class Walker
@@ -50,8 +57,8 @@ public sealed class CityWalkers
         _random = random;
         for (var i = 0; i < count; i++)
         {
-            var start = new Corner(Sign(), Sign(), random.Next(2) == 0, random.Next(2) == 0);
-            var end = random.Next(2) == 0 ? start with { FarX = !start.FarX } : start with { FarZ = !start.FarZ };
+            var start = new Corner(random.Next(Blocks), random.Next(Blocks), random.Next(2) == 0, random.Next(2) == 0);
+            var end = random.Next(2) == 0 ? start with { HighX = !start.HighX } : start with { HighZ = !start.HighZ };
             var t = (float)random.NextDouble();
             var walker = new Walker
             {
@@ -65,8 +72,6 @@ public sealed class CityWalkers
             Face(walker);
             _walkers.Add(walker);
         }
-
-        int Sign() => random.Next(2) == 0 ? -1 : 1;
     }
 
     /// <summary>Whether this pedestrian is where a car can run into them (traffic brakes for these).</summary>
@@ -153,18 +158,20 @@ public sealed class CityWalkers
         Span<Corner> round = stackalloc Corner[2];
         Span<Corner> over = stackalloc Corner[2];
         int rounds = 0, overs = 0;
-        var alongX = at with { FarX = !at.FarX };
-        var alongZ = at with { FarZ = !at.FarZ };
+        var alongX = at with { HighX = !at.HighX };
+        var alongZ = at with { HighZ = !at.HighZ };
         if (alongX != walker.From)
             round[rounds++] = alongX;
         if (alongZ != walker.From)
             round[rounds++] = alongZ;
-        // Only the inner roads are crossed: a near corner faces the next block over one.
-        var acrossX = at with { BlockX = -at.BlockX };
-        var acrossZ = at with { BlockZ = -at.BlockZ };
-        if (!at.FarX && acrossX != walker.From)
+        // Only the inner roads are crossed: to the facing corner of the next block, if any.
+        var nextX = at.BlockX + (at.HighX ? 1 : -1);
+        var nextZ = at.BlockZ + (at.HighZ ? 1 : -1);
+        var acrossX = at with { BlockX = nextX, HighX = !at.HighX };
+        var acrossZ = at with { BlockZ = nextZ, HighZ = !at.HighZ };
+        if (nextX >= 0 && nextX < Blocks && acrossX != walker.From)
             over[overs++] = acrossX;
-        if (!at.FarZ && acrossZ != walker.From)
+        if (nextZ >= 0 && nextZ < Blocks && acrossZ != walker.From)
             over[overs++] = acrossZ;
 
         walker.From = at;

@@ -9,48 +9,96 @@
     <main>
       <div id="viewport" aria-label="Игровое поле"></div>
       <div id="tags" aria-hidden="true"></div>
-      <div class="column">
-        <header class="wallet">
-          <output id="money" aria-label="Деньги">— ₽</output>
-          <p id="status" role="status"></p>
+      <section id="order" class="panel order" aria-label="Заказ">
+        <div class="tab"><span>Такси</span></div>
+        <header class="order-head">
+          <i id="order-icon" class="icon" data-icon="taxi"></i>
+          <h2 id="order-title">Свободен</h2>
+          <div class="money well">
+            <i class="icon" data-icon="coins"></i>
+            <output id="money" aria-label="Деньги">— ₽</output>
+          </div>
         </header>
-        <section id="order" class="order" aria-label="Заказ" hidden></section>
-      </div>
-      <div class="gauges">
-        <div class="speed"><output id="speed">0</output><span>км/ч</span></div>
-        <canvas id="minimap" class="minimap" width="72" height="72" aria-hidden="true"></canvas>
-        <div id="damage" class="damage" hidden>
-          <span>Урон</span>
-          <i><b></b></i>
-          <output>0%</output>
+        <p id="status" class="status" role="status"></p>
+        <div id="order-trip" class="order-trip" hidden>
+          <div class="portrait well"><i id="order-face"></i></div>
+          <dl class="order-info">
+            <dt id="order-who-label">Пассажир:</dt>
+            <dd id="order-who"></dd>
+            <dt>Куда:</dt>
+            <dd id="order-where"></dd>
+          </dl>
+          <div id="order-clock" class="order-clock well">
+            <i class="icon" data-icon="stopwatch"></i>
+            <span id="order-clock-label">Время:</span>
+            <output id="order-time">0:00</output>
+          </div>
         </div>
-      </div>
-      <div id="arrow" class="arrow" aria-hidden="true" hidden><i></i><span></span></div>
+        <p id="order-note" class="order-note"></p>
+        <div id="order-stats" class="order-stats"></div>
+        <div id="order-bar" class="order-bar well segments" hidden></div>
+        <div id="order-actions" class="order-actions" hidden>
+          <button id="order-cancel" class="button danger" type="button">
+            <i class="bicon" data-bicon="cross"></i><span>Отменить</span>
+          </button>
+        </div>
+      </section>
+      <section class="panel gauges" aria-label="Приборы">
+        <div class="speed well">
+          <i class="icon" data-icon="speedometer"></i>
+          <output id="speed">0</output>
+          <span>км/ч</span>
+        </div>
+        <div class="nav">
+          <div class="nav-side">
+            <i class="icon" data-icon="antenna"></i>
+            <i class="nav-lamp"></i>
+          </div>
+          <canvas id="minimap" class="minimap" width="64" height="64" aria-hidden="true"></canvas>
+        </div>
+        <div class="nav-foot">
+          <span class="plate">Навигация</span>
+          <div id="damage" class="damage" hidden>
+            <span>Урон: <output>0 %</output></span>
+            <i class="bar segments"></i>
+          </div>
+        </div>
+      </section>
+      <div id="arrow" class="arrow" aria-hidden="true" hidden><canvas></canvas><span></span></div>
       <div class="messages">
-        <p id="wrecked" class="toast toast-bad" hidden>Машина разбита — в гараж</p>
+        <p id="wrecked" class="toast toast-bad" hidden>
+          <i class="icon" data-icon="garage"></i><span>Машина разбита — в гараж</span>
+        </p>
         <div id="toasts" role="status" aria-live="polite"></div>
       </div>
-      <section id="garage" class="garage" aria-label="Гараж" hidden></section>
-      <form id="entry" class="entry" hidden>
+      <section id="garage" class="garage panel" aria-label="Гараж" hidden></section>
+      <form id="entry" class="entry panel" hidden>
+        <div class="tab"><span>Такси</span></div>
         <h1>Воксельный город</h1>
         <p>Такси на общем сервере: возите пассажиров и посылки, копите на новую машину.</p>
         <label>
           Имя водителя
           <input id="entry-name" maxlength="16" autocomplete="nickname" spellcheck="false" />
         </label>
-        <button id="entry-go" type="submit">Поехать</button>
-        <button id="entry-solo" type="button" hidden>Прокатиться без сервера</button>
+        <button id="entry-go" class="button good" type="submit">
+          <i class="bicon" data-bicon="go"></i><span>Поехать</span>
+        </button>
+        <button id="entry-solo" class="button" type="button" hidden>Прокатиться без сервера</button>
       </form>
-      <p class="keyboard">WASD / стрелки — езда · пробел — ручник</p>
-      <div class="touch" aria-label="Управление машиной">
-        <div>
-          <button data-drive="8" aria-label="Налево">←</button>
-          <button data-drive="4" aria-label="Направо">→</button>
+      <p class="keyboard plate">
+        WASD / стрелки — езда · пробел — ручник: <b>дрифт</b> · гараж — встаньте на площадку
+      </p>
+      <div id="move-zone" class="move-zone" aria-hidden="true">
+        <div id="move-stick" class="stick"><i></i></div>
+      </div>
+      <div class="pedals" aria-label="Управление машиной">
+        <div data-drive="2" class="pedal pedal-back" role="button" aria-label="Тормоз / назад">
+          <i class="bicon" data-bicon="down"></i>
+          <span>Назад</span>
         </div>
-        <div>
-          <button data-drive="16" aria-label="Ручник">■</button>
-          <button data-drive="2" aria-label="Назад">↓</button>
-          <button data-drive="1" aria-label="Вперёд">↑</button>
+        <div data-drive="16" class="pedal pedal-drift" role="button" aria-label="Ручник — дрифт">
+          <i class="bicon" data-bicon="lever"></i>
+          <span>Ручник</span>
         </div>
       </div>
     </main>

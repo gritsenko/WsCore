@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import carRules from '../../../WsServer/WsServer/Games/City/Cars.json';
 import { DriveKey } from './net/Wire';
 import {
   carSpecs,
@@ -9,7 +10,12 @@ import {
   slideKeep,
   stepCar,
   topSpeed,
+  velocity,
+  bodyDepth,
+  bodyRadius,
+  bodyReach,
   type CarState,
+  type Collision,
 } from './Driving';
 
 const open = () => -Infinity;
@@ -36,8 +42,9 @@ describe('city driving', () => {
     expect(collision(0, 0)).toBeLessThanOrEqual(0);
     const car = start();
     for (let i = 0; i < 100; i++) stepCar(car, DriveKey.Forward, simStep, collision);
-    expect(car.x).toBeLessThan(8.35);
-    expect(car.speed).toBe(0);
+    // The body's nose (reach + radius ahead of the middle) stops at the box's face.
+    expect(car.x).toBeLessThan(8 - bodyReach - bodyRadius + 0.01);
+    expect(Math.abs(car.speed)).toBeLessThan(0.5);
   });
 
   it('backs out of an obstacle it was pushed into, but never drives deeper', () => {
@@ -99,7 +106,7 @@ describe('city driving', () => {
   it('jumps to the server when far apart', () => {
     const local = new PredictedCar(start());
     local.reconcile({ x: 40, z: -5, heading: 1, speed: 3 });
-    expect(local.state).toEqual({ x: 40, z: -5, heading: 1, speed: 3 });
+    expect(local.state).toEqual({ x: 40, z: -5, heading: 1, speed: 3, slip: 0 });
   });
 
   describe('cars and damage', () => {
@@ -136,6 +143,59 @@ describe('city driving', () => {
       expect(turning.heading).toBeCloseTo(1.95 * simStep);
     });
 
+    it('drives the shared sample to where the server does (CityGameplayTests)', () => {
+      const car = start();
+      for (let i = 0; i < 112; i++) {
+        const keys =
+          i < 60
+            ? DriveKey.Forward
+            : i < 75
+              ? DriveKey.Forward | DriveKey.Right
+              : i < 105
+                ? DriveKey.Forward | DriveKey.Right | DriveKey.Handbrake
+                : DriveKey.Forward | DriveKey.Left;
+        stepCar(car, keys, simStep, open);
+      }
+      // In the middle of a drift: sliding left at 14.5 while going 12.3 ahead.
+      expect(car.x).toBeCloseTo(73.2867, 1);
+      expect(car.z).toBeCloseTo(29.7701, 1);
+      expect(car.heading).toBeCloseTo(-2.70099, 2);
+      expect(car.speed).toBeCloseTo(12.3313, 1);
+      expect(car.slip).toBeCloseTo(-14.4979, 1);
+    });
+
+    const atSpeed = (speed: number) => {
+      const car = start();
+      for (let i = 0; i < 400 && car.speed < speed; i++)
+        stepCar(car, DriveKey.Forward, simStep, open);
+      return car;
+    };
+
+    it('grips in a sharp turn at moderate speed, slides out of one at full speed', () => {
+      let car = atSpeed(25);
+      let most = 0;
+      for (let i = 0; i < 60; i++) {
+        stepCar(car, DriveKey.Reverse | DriveKey.Right, simStep, open);
+        most = Math.max(most, Math.abs(car.slip ?? 0));
+      }
+      expect(most).toBeLessThan(1);
+      car = atSpeed(31);
+      for (let i = 0; i < 12; i++) stepCar(car, DriveKey.Forward | DriveKey.Right, simStep, open);
+      expect(Math.abs(car.slip ?? 0)).toBeGreaterThan(1);
+      expect(Math.abs(car.slip ?? 0)).toBeLessThan(carRules.grip.breakaway);
+      for (let i = 0; i < 30; i++) stepCar(car, DriveKey.Forward | DriveKey.Right, simStep, open);
+      expect(car.slip).toBeLessThan(-carRules.grip.breakaway);
+      for (let i = 0; i < 90; i++) stepCar(car, DriveKey.Forward, simStep, open);
+      expect(Math.abs(car.slip ?? 0)).toBeLessThan(0.5);
+    });
+
+    it('throws the car into a drift with the handbrake', () => {
+      const car = atSpeed(20);
+      for (let i = 0; i < 15; i++)
+        stepCar(car, DriveKey.Forward | DriveKey.Right | DriveKey.Handbrake, simStep, open);
+      expect(car.slip).toBeLessThan(-carRules.grip.breakaway);
+    });
+
     it('shares the handbrake and coasting between the cars', () => {
       for (const spec of carSpecs) {
         const braking: CarState = { x: 0, z: 0, heading: 0, speed: 20 };
@@ -146,8 +206,11 @@ describe('city driving', () => {
           open,
           spec
         );
-        expect(braking.speed).toBeCloseTo(20 - 31 * simStep);
-        expect(braking.heading).toBeCloseTo(-3.2 * simStep);
+        // The body turns, the motion keeps its way: a little of the speed goes sideways.
+        const turned = -carRules.handbrake.turn * simStep;
+        expect(braking.heading).toBeCloseTo(turned);
+        expect(velocity(braking)).toBeCloseTo(20 - carRules.handbrake.deceleration * simStep, 1);
+        expect(braking.slip).toBeGreaterThan(0);
         const coasting: CarState = { x: 0, z: 0, heading: 0, speed: 20 };
         stepCar(coasting, 0, simStep, open, spec);
         expect(coasting.speed).toBeCloseTo(20 - 8 * simStep);
@@ -174,19 +237,64 @@ describe('city driving', () => {
         impact = stepCar(car, DriveKey.Forward, simStep, wall);
       }
       // The speed is updated before the move is tried: that is the speed of the hit.
-      expect(impact).toBeCloseTo(before + 23 * simStep);
-      expect(car.speed).toBe(0);
+      expect(impact).toBeCloseTo(before + 23 * simStep, 1);
+      expect(velocity(car)).toBeLessThan(0.5);
       expect(stepCar(start(), DriveKey.Forward, simStep, open)).toBe(0);
     });
 
-    it('reports the speed lost when the car slides along a wall', () => {
+    it('leads a car that glances off a wall along it, and stops one that hits it head-on', () => {
+      // A wall along x = 10 (the car's side of it is x < 10), as a round car of 1.65 meets it.
+      const wall: Collision = x => x + 1.65 - 10;
+      // The body just clear of it.
+      const atWall = (heading: number): CarState => ({
+        x: 10 - bodyRadius - Math.abs(Math.sin(heading)) * bodyReach - 0.01,
+        z: 0,
+        heading,
+        speed: 20,
+      });
+      const car = atWall(0.3);
+      const impact = stepCar(car, DriveKey.Forward, simStep, wall);
+      expect(velocity(car)).toBeGreaterThan(18);
+      expect(car.heading).toBeLessThan(0.3);
+      expect(car.z).toBeLessThan(0);
+      expect(impact).toBeLessThan(6);
+      for (let i = 0; i < 30; i++) stepCar(car, DriveKey.Forward, simStep, wall);
+      expect(velocity(car)).toBeGreaterThan(18);
+      expect(Math.abs(car.heading)).toBeLessThan(0.05);
+      expect(
+        bodyDepth(wall, car.x, car.z, Math.sin(car.heading), Math.cos(car.heading))
+      ).toBeLessThanOrEqual(0.001);
+      const head = atWall(Math.PI / 2);
+      expect(stepCar(head, DriveKey.Forward, simStep, wall)).toBeGreaterThan(19);
+      expect(velocity(head)).toBeLessThan(0.5);
+    });
+
+    it('passes close by a post and slides round one it clips', () => {
+      // A lamp post at the origin, 0.15 in from a round car of 1.65.
+      const post: Collision = (x, z) => 1.65 + 0.15 - Math.hypot(x, z);
+      // 1.4 to its side: the old round body caught it, the car's own width clears it.
+      let car: CarState = { x: 1.4, z: 10, heading: 0, speed: 20 };
+      for (let i = 0; i < 40; i++) expect(stepCar(car, DriveKey.Forward, simStep, post)).toBe(0);
+      expect(car.z).toBeLessThan(-10);
+      // Clipped 0.8 off the middle: pushed round it, the car drives on.
+      car = { x: 0.8, z: 10, heading: 0, speed: 20 };
+      for (let i = 0; i < 40; i++) stepCar(car, DriveKey.Forward, simStep, post);
+      expect(car.z).toBeLessThan(-8);
+      expect(velocity(car)).toBeGreaterThan(12);
+    });
+
+    it('slides along a wall met at a steeper angle, losing speed', () => {
       const wall = mapCollision(63, [{ x: 10, z: 0, width: 4, depth: 400 }]);
-      // Heading mostly along the wall (-z), a little into it.
-      const car: CarState = { x: 8 - 1.65 - 0.01, z: 0, heading: 0.3, speed: 20 };
+      // 0.8 rad off the wall: more into it than a glance, still mostly along it on one axis.
+      const car: CarState = {
+        x: 8 - bodyRadius - Math.sin(0.8) * bodyReach - 0.01,
+        z: 0,
+        heading: 0.8,
+        speed: 20,
+      };
       const impact = stepCar(car, 0, simStep, wall);
-      const v = 20 - 8 * simStep;
-      expect(impact).toBeCloseTo(v * (1 - slideKeep));
-      expect(car.speed).toBeCloseTo(v * slideKeep);
+      expect(impact).toBeGreaterThan(0);
+      expect(velocity(car)).toBeLessThan(20 * slideKeep + 0.01);
       expect(car.z).toBeLessThan(0);
     });
 

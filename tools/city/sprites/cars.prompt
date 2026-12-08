@@ -1,0 +1,7 @@
+Use your image generation tool. Look at ref.png in this directory for the art style (a gritty retro-futurist pixel-art taxi game, smoggy dusk megacity, warm palette, dark outlines).
+Generate ONE image: 3 pixel-art cars seen exactly from the SIDE (profile, nose pointing RIGHT), arranged in one row of 3 equal wide cells with big gaps, every car drawn at the SAME SCALE and the same cell size, wheels on the same baseline. Background: flat solid pure magenta (#FF00FF) everywhere, no ground, no shadow, no text, no labels, no reflections on the background.
+Style: chunky pixel art as if each car were about 64 pixels long (big visible square pixels, no anti-aliasing), 1-pixel near-black outline, 1980s retro-futurist design: flat panels and wedges, light bars across the nose and tail, a thin neon strip along the sills, skirts over the rear wheels.
+(1) a yellow taxi sedan "Shashka": chunky wedge sedan, black-and-white checker stripe along the side, a small roof taxi sign, cyan sill neon.
+(2) a boxy delivery van "Atlant": tall cargo box body, mustard yellow with dark trim, small cab at the front, cyan sill neon. Same length class but taller.
+(3) a low sports car "Impuls": very low sharp wedge, long nose, spoiler, glossy orange-red with a cyan neon strip, red tail light bar.
+Save the final PNG as cars.png in the current directory.

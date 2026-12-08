@@ -137,8 +137,8 @@ public sealed class CityOrders
     /// <summary>The heading of somebody standing at a spot and looking at the road.</summary>
     public static float FacingRoad(float x, float z)
     {
-        var dx = x - MathF.Round(x / CityMap.Block) * CityMap.Block;
-        var dz = z - MathF.Round(z / CityMap.Block) * CityMap.Block;
+        var dx = x - CityMap.NearestRoad(x);
+        var dz = z - CityMap.NearestRoad(z);
         return MathF.Abs(dx) < MathF.Abs(dz) ? MathF.Atan2(-dx, 0) : MathF.Atan2(0, dz);
     }
 
@@ -184,17 +184,18 @@ public sealed class CityOrders
 
     private static List<(float X, float Z)> BuildSpots()
     {
-        const float curb = 6.8f;
+        // At the sidewalk's edge, between the outermost axes.
+        var curb = CityMap.RoadHalf + 0.8f;
         var spots = new List<(float X, float Z)>();
-        float[] axes = [-CityMap.Block, 0, CityMap.Block];
+        var axes = CityMap.RoadCenters;
         foreach (var axis in axes)
         {
             foreach (var side in new[] { -curb, curb })
             {
-                for (var along = -42f; along <= 42f; along += 3)
+                for (var along = axes[0]; along <= axes[^1]; along += 3)
                 {
                     // Not at an intersection: the corner belongs to the crossings.
-                    if (axes.Any(node => MathF.Abs(along - node) < 11))
+                    if (axes.Any(node => MathF.Abs(along - node) < CityMap.RoadHalf + 5))
                         continue;
                     Add(along, axis + side);
                     Add(axis + side, along);
@@ -206,7 +207,8 @@ public sealed class CityOrders
         void Add(float x, float z)
         {
             // Not in front of the garage (stopping there is for the garage), not in a tree or a lamp.
-            var garage = x is > -29 and < -3 && z is > 38 and < 50;
+            var (minX, maxX, minZ, maxZ) = CityMap.Garage;
+            var garage = x > minX - 4 && x < maxX + 4 && z > minZ - 3 && z < maxZ + 9;
             if (!garage && CityMap.Clearance(x, z) >= 1)
                 spots.Add((x, z));
         }

@@ -8,6 +8,14 @@ export const carRadius = 1.65;
 export const slideKeep = 0.85;
 /** A slide needs at least this share of the move along its axis; a head-on hit stops. */
 export const slideShare = 0.2;
+/** A hit is a glance while the speed into the obstacle is at most this share of the speed. */
+export const glanceShare = 0.45;
+/** Speed kept per step while glancing off an obstacle. */
+export const glanceKeep = 0.96;
+/** How fast a glance turns the car along the obstacle, radians per second. */
+export const glanceTurn = 2.5;
+/** A glance hurts by only this share of the speed into the obstacle. */
+export const glanceImpact = 0.5;
 const historySteps = 90;
 /** How far around the expected step a snapshot is looked for, in steps. */
 const lagWindow = 4;
@@ -55,8 +63,14 @@ export interface CarState {
   x: number;
   z: number;
   heading: number;
+  /** Along the heading. */
   speed: number;
+  /** Sideways, + to the car's right: a drift (absent = none). */
+  slip?: number;
 }
+
+/** How fast the car really moves, sliding included. */
+export const velocity = (car: CarState) => Math.hypot(car.speed, car.slip ?? 0);
 
 export interface Obstacle {
   x: number;
@@ -100,19 +114,49 @@ export function stepCar(
   car.speed += clamp(target - car.speed, -acceleration * dt, acceleration * dt);
   const grip = clamp(Math.abs(car.speed) / 5, throttle === 0 ? 0 : 0.3, 1);
   const turn = handbrake ? carRules.handbrake.turn : spec.turn;
-  car.heading = wrap(car.heading + steer * turn * grip * Math.sign(car.speed) * dt);
-  const v = Math.abs(car.speed);
-  const travel = car.speed * dt;
-  const x = car.x + Math.sin(car.heading) * travel;
-  const z = car.z - Math.cos(car.heading) * travel;
+  let turned = steer * turn * grip * Math.sign(car.speed) * dt;
+  if (turned !== 0) {
+    // The long body must not turn its nose or tail into something: such a turn is undone.
+    const before = bodyDepth(collision, car.x, car.z, Math.sin(car.heading), Math.cos(car.heading));
+    const next = car.heading + turned;
+    const after = bodyDepth(collision, car.x, car.z, Math.sin(next), Math.cos(next));
+    if (after > 0 && after > before + 0.0001) turned = 0;
+  }
+  car.heading = wrap(car.heading + turned);
+  // The body turns, the motion keeps its direction: what was ahead is now partly sideways.
+  const sin = Math.sin(turned);
+  const cos = Math.cos(turned);
+  const slip = car.slip ?? 0;
+  const forward = car.speed;
+  car.speed = forward * cos + slip * sin;
+  car.slip = slip * cos - forward * sin;
+  // The tyres take the sideways speed off: firmly while they hold, little once sliding
+  // (a drift goes on while it is driven), least with the rear wheels locked.
+  const tyres = carRules.grip;
+  const hold = handbrake
+    ? tyres.handbrake
+    : Math.abs(car.slip) > tyres.breakaway
+      ? tyres.slide
+      : tyres.hold;
+  car.slip -= clamp(car.slip, -hold * dt, hold * dt);
+  const v = velocity(car);
+  const hs = Math.sin(car.heading);
+  const hc = Math.cos(car.heading);
+  const dx = (hs * car.speed + hc * car.slip) * dt;
+  const dz = (hs * car.slip - hc * car.speed) * dt;
+  const travel = Math.hypot(dx, dz);
+  const x = car.x + dx;
+  const z = car.z + dz;
   // A move is refused only if it pushes further in, so a car left touching an obstacle can
-  // always back out. A refused move slides along the obstacle on one axis (the boxes are
-  // axis-aligned) and loses speed; only a move refused on both axes stops the car. Sliding
-  // also keeps a graze that only the server or only the page saw from turning into a car
-  // that stands on one side and drives on the other.
-  const here = collision(car.x, car.z);
+  // always back out. Blocked, only the speed into the obstacle is lost (its surface from the
+  // way its depth grows): the car goes on along it — round a post, along a wall. A shallow
+  // glance also turns the car along it and keeps nearly all the speed; straight into
+  // something, what is left along the surface is next to nothing. The body is a capsule along
+  // the car (bodyDepth): narrow at the sides, long ahead.
+  const depthAt = (px: number, pz: number) => bodyDepth(collision, px, pz, hs, hc);
+  const here = depthAt(car.x, car.z);
   const allowed = (nx: number, nz: number) => {
-    const depth = collision(nx, nz);
+    const depth = depthAt(nx, nz);
     return depth <= 0 || depth < here - 0.0001;
   };
   if (allowed(x, z)) {
@@ -120,18 +164,71 @@ export function stepCar(
     car.z = z;
     return 0;
   }
-  if (Math.abs(x - car.x) > slideShare * Math.abs(travel) && allowed(x, car.z)) {
+  const e = 0.05;
+  let nx = depthAt(x + e, z) - depthAt(x - e, z);
+  let nz = depthAt(x, z + e) - depthAt(x, z - e);
+  const nl = Math.hypot(nx, nz);
+  if (nl > 0 && travel > 0) {
+    nx /= nl;
+    nz /= nl;
+    const into = (dx * nx + dz * nz) / travel;
+    if (into > 0) {
+      const tx = dx - nx * into * travel;
+      const tz = dz - nz * into * travel;
+      if (allowed(car.x + tx, car.z + tz)) {
+        car.x += tx;
+        car.z += tz;
+        const glance = into <= glanceShare;
+        if (glance) {
+          const way = Math.atan2(tx, -tz) + (car.speed >= 0 ? 0 : Math.PI);
+          const off = wrap(way - car.heading);
+          car.heading = wrap(car.heading + clamp(off, -glanceTurn * dt, glanceTurn * dt));
+        }
+        // What is left of the motion, in the car's (new) frame.
+        const keep = glance ? glanceKeep : slideKeep;
+        const gs = Math.sin(car.heading);
+        const gc = Math.cos(car.heading);
+        const vx = (tx / dt) * keep;
+        const vz = (tz / dt) * keep;
+        car.speed = vx * gs - vz * gc;
+        car.slip = vx * gc + vz * gs;
+        return glance ? v * into * glanceImpact : v * into * into;
+      }
+    }
+  }
+  if (Math.abs(dx) > slideShare * travel && allowed(x, car.z)) {
     car.x = x;
     car.speed *= slideKeep;
+    car.slip *= slideKeep;
     return v * (1 - slideKeep);
   }
-  if (Math.abs(z - car.z) > slideShare * Math.abs(travel) && allowed(car.x, z)) {
+  if (Math.abs(dz) > slideShare * travel && allowed(car.x, z)) {
     car.z = z;
     car.speed *= slideKeep;
+    car.slip *= slideKeep;
     return v * (1 - slideKeep);
   }
   car.speed = 0;
+  car.slip = 0;
   return v;
+}
+
+/** The body's circles: this radius (about half the car's width)… */
+export const bodyRadius = 1.15;
+/** …at the middle and this far ahead and behind it. */
+export const bodyReach = 1;
+
+/**
+ * How deep the car's body — a capsule of three circles along it — would be in anything, from
+ * `collision`, which measures a round car of `carRadius` at a point (≤ 0 = free): every
+ * obstacle's depth falls by as much as the radius shrinks, so the same function serves.
+ * @param sin, cos of the car's heading
+ */
+export function bodyDepth(collision: Collision, x: number, z: number, sin: number, cos: number) {
+  const fx = sin * bodyReach;
+  const fz = -cos * bodyReach;
+  const deepest = Math.max(collision(x, z), collision(x + fx, z + fz), collision(x - fx, z - fz));
+  return deepest - (carRadius - bodyRadius);
 }
 
 /** The district's static collision, as on the server: the limit and every box. */
@@ -158,6 +255,7 @@ const copy = (from: CarState, to: CarState) => {
   to.z = from.z;
   to.heading = from.heading;
   to.speed = from.speed;
+  to.slip = from.slip ?? 0;
 };
 
 interface Step extends CarState {
@@ -199,7 +297,13 @@ export class PredictedCar {
 
   /** @param start may carry the car's model and damage, as a frame's driver state does. */
   constructor(start: CarState & CarCondition) {
-    this.state = { x: start.x, z: start.z, heading: start.heading, speed: start.speed };
+    this.state = {
+      x: start.x,
+      z: start.z,
+      heading: start.heading,
+      speed: start.speed,
+      slip: start.slip ?? 0,
+    };
     this.previous = { ...this.state };
     this.history = [{ ...this.state, step: 0, keys: 0 }];
     this.setCar(start.model, start.damage);
@@ -260,6 +364,7 @@ export class PredictedCar {
       z: update.z,
       heading: update.heading,
       speed: update.speed,
+      slip: update.slip ?? 0,
     };
     if (update.model !== undefined || update.damage !== undefined)
       this.setCar(update.model, update.damage);
@@ -322,6 +427,8 @@ export class PredictedCar {
     out.z = this.previous.z + (this.state.z - this.previous.z) * f;
     out.heading = this.previous.heading + wrap(this.state.heading - this.previous.heading) * f;
     out.speed = this.previous.speed + (this.state.speed - this.previous.speed) * f;
+    const slip = this.previous.slip ?? 0;
+    out.slip = slip + ((this.state.slip ?? 0) - slip) * f;
     return out;
   }
 
@@ -332,7 +439,7 @@ export class PredictedCar {
    * matches any step it stood at, so it teaches nothing.
    */
   private learnPhase(server: CarState, clock: number): void {
-    if (Math.abs(server.speed) <= 2) return;
+    if (velocity(server) <= 2) return;
     const path = this.history;
     const first = path[0].step;
     let from = 0;

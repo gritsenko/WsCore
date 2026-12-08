@@ -3,88 +3,95 @@ export interface Point {
   y: number;
 }
 
-/** Margins of the screen the arrow keeps out of (panels, the touch buttons), in pixels. */
-export interface Insets {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
-/** A panel the arrow must not sit on, in screen pixels. */
-export interface Rect {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
-export interface EdgeArrow {
-  /** The target is on screen, inside the margins and not under a panel: no arrow is needed. */
+export interface RingArrow {
+  /** The target is within the ring round the car: it is in sight, no arrow is needed. */
   inside: boolean;
-  /** Where the arrow sits: on the edge of the free area, on the line towards the target. */
+  /** Where the arrow sits: on the ring, on the line from the car towards the target. */
   x: number;
   y: number;
-  /** Radians, 0 = pointing right, clockwise (screen y grows down) — a CSS `rotate`. */
+  /** Radians, 0 = pointing right, clockwise (screen y grows down). */
   angle: number;
 }
 
+/** The ring's radius as a share of the screen's short side (half = touching its edges). */
+export const ringShare = 0.42;
+/** The ring never shrinks below this share, even with the car near an edge. */
+const smallestRing = 0.22;
+
 /**
- * Places an arrow at the edge of the screen's free area, pointing from `from` (the own car on
- * screen) to a target that may be far outside it. The arrow stops short of the panels in
- * `avoid` (the corners of the screen), where the line to the target runs into one.
+ * Places the arrow to a target on a ring round the own car (the circle inscribed in what the
+ * screen shows, never drawn): on the line from the car to the target, pointing at it. A target
+ * inside the ring is in sight — no arrow.
+ * @param from the own car on screen
+ * @param margin kept free between the ring and the screen's edges, in pixels
  */
-export function edgeArrow(
+export function ringArrow(
   from: Point,
   target: Point,
   width: number,
   height: number,
-  insets: Insets,
-  avoid: readonly Rect[] = []
-): EdgeArrow {
-  const left = insets.left;
-  const top = insets.top;
-  const right = Math.max(left, width - insets.right);
-  const bottom = Math.max(top, height - insets.bottom);
-  const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
-  const ox = clamp(from.x, left, right);
-  const oy = clamp(from.y, top, bottom);
-  const dx = target.x - ox;
-  const dy = target.y - oy;
+  margin = 40
+): RingArrow & { radius: number } {
+  const short = Math.min(width, height);
+  const room = Math.min(from.x, width - from.x, from.y, height - from.y) - margin;
+  const radius = Math.max(short * smallestRing, Math.min(short * ringShare, room));
+  const dx = target.x - from.x;
+  const dy = target.y - from.y;
   const angle = Math.atan2(dy, dx);
-  const within = (rect: Rect, x: number, y: number) =>
-    x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
-  const inside =
-    within({ left, top, right, bottom }, target.x, target.y) &&
-    !avoid.some(rect => within(rect, target.x, target.y));
-  if (inside || (dx === 0 && dy === 0)) return { inside: true, x: target.x, y: target.y, angle };
-  // The share of the way to the target at which the line leaves the free area.
-  let t = 1;
-  if (dx > 0) t = Math.min(t, (right - ox) / dx);
-  if (dx < 0) t = Math.min(t, (left - ox) / dx);
-  if (dy > 0) t = Math.min(t, (bottom - oy) / dy);
-  if (dy < 0) t = Math.min(t, (top - oy) / dy);
-  for (const rect of avoid) {
-    if (within(rect, ox, oy)) continue;
-    // Where the line enters the panel (the slab test), if it does before `t`.
-    let enter = 0;
-    let leave = t;
-    for (const [o, d, min, max] of [
-      [ox, dx, rect.left, rect.right],
-      [oy, dy, rect.top, rect.bottom],
-    ]) {
-      if (d === 0) {
-        if (o < min || o > max) leave = -1;
-        continue;
+  if (Math.hypot(dx, dy) <= radius)
+    return { inside: true, x: target.x, y: target.y, angle, radius };
+  return {
+    inside: false,
+    x: from.x + Math.cos(angle) * radius,
+    y: from.y + Math.sin(angle) * radius,
+    angle,
+    radius,
+  };
+}
+
+/** Directions the arrow sprite is drawn in: its angle is rounded to one of these. */
+export const arrowDirections = 64;
+/** The arrow sprite's side, in its own pixels. */
+export const arrowSize = 19;
+
+/**
+ * The arrow as pixel art for a direction (0 = right, clockwise): a fat arrowhead on a short
+ * shaft, rasterised afresh at the angle — not a turned picture, so its pixels stay square.
+ * Rows of 'f' fill, 's' its shaded half, 'o' outline, '.' clear.
+ */
+export function arrowRows(angle: number, size = arrowSize): string[] {
+  const step = (Math.PI * 2) / arrowDirections;
+  const a = Math.round(angle / step) * step;
+  const cos = Math.cos(a);
+  const sin = Math.sin(a);
+  const c = (size - 1) / 2;
+  // In the arrow's own frame (u along it, v across, both in pixels from the middle).
+  const inArrow = (u: number, v: number) => {
+    const head = u >= -1 && u <= 7.5 && Math.abs(v) <= (7.5 - u) * 0.95;
+    const shaft = u >= -7.5 && u < -0.5 && Math.abs(v) <= 2.6;
+    return head || shaft;
+  };
+  const filled = (x: number, y: number) => {
+    const px = x - c;
+    const py = y - c;
+    return inArrow(px * cos + py * sin, -px * sin + py * cos);
+  };
+  const rows: string[] = [];
+  for (let y = 0; y < size; y++) {
+    let row = '';
+    for (let x = 0; x < size; x++) {
+      if (filled(x, y)) {
+        // The half on the arrow's right (seen along it) is a shade darker: it reads as a solid.
+        const v = -(x - c) * sin + (y - c) * cos;
+        row += v > 0.5 ? 's' : 'f';
+      } else {
+        const near = filled(x - 1, y) || filled(x + 1, y) || filled(x, y - 1) || filled(x, y + 1);
+        row += near ? 'o' : '.';
       }
-      const a = (min - o) / d;
-      const b = (max - o) / d;
-      enter = Math.max(enter, Math.min(a, b));
-      leave = Math.min(leave, Math.max(a, b));
     }
-    if (enter <= leave) t = Math.min(t, enter);
+    rows.push(row);
   }
-  return { inside: false, x: ox + dx * t, y: oy + dy * t, angle };
+  return rows;
 }
 
 /** The closest of some points to (x, z), or null when there are none. */

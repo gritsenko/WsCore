@@ -34,6 +34,24 @@ public class CityGameplayTests
         (driver.X, driver.Z, driver.Speed, driver.Keys) = (x, z, 0, 0);
     }
 
+    private static void Park(CityDriver driver, (float X, float Z) at) => Park(driver, at.X, at.Z);
+
+    /// <summary>The first spawn bay: out of everybody's way.</summary>
+    private static (float X, float Z) Bay => CityMap.Bay(0);
+
+    /// <summary>The middle of the garage zone.</summary>
+    private static (float X, float Z) InGarage
+    {
+        get
+        {
+            var (minX, maxX, minZ, maxZ) = CityMap.Garage;
+            return ((minX + maxX) / 2, (minZ + maxZ) / 2);
+        }
+    }
+
+    /// <summary>How far from the nearest road axis (signed).</summary>
+    private static float OffAxis(float v) => v - CityMap.NearestRoad(v);
+
     private static CityOrder Take(CityWorld world, CityDriver driver, byte? kind = null)
     {
         world.Tick(Dt); // the pool fills on the first step
@@ -54,10 +72,10 @@ public class CityGameplayTests
         Assert.NotSame(order, driver.Order);
     }
 
-    /// <summary>Drives the car into the tower's wall at that speed.</summary>
+    /// <summary>Drives the car into the middle block's south wall at that speed (from the sidewalk, between a lamp and a planter).</summary>
     private static void Crash(CityWorld world, CityDriver driver, float speed)
     {
-        (driver.X, driver.Z, driver.Heading, driver.Speed, driver.Keys) = (20, -17.15f, 0, speed, 1);
+        (driver.X, driver.Z, driver.Heading, driver.Speed, driver.Keys) = (4, 13.5f + 1.85f, 0, speed, 1);
         Assert.True(world.Penetration(driver.X, driver.Z, driver) <= 0);
         world.Tick(Dt);
         Assert.Equal(0, driver.Speed);
@@ -66,81 +84,159 @@ public class CityGameplayTests
 
     // ---- the driving step ----------------------------------------------------------------
 
-    /// <summary>The step as it was before cars had specs: the taxi with no damage must still drive exactly so.</summary>
-    private static void OldStep(CarBody car, int keys, float step, Func<float, float, float> penetration)
-    {
-        var throttle = (keys & 1) - ((keys >> 1) & 1);
-        var steer = ((keys >> 2) & 1) - ((keys >> 3) & 1);
-        var handbrake = (keys & 16) != 0;
-        var target = throttle > 0 ? 31f : throttle < 0 ? -12f : 0f;
-        var acceleration = throttle == 0 ? 8f : 23f;
-        if (handbrake)
-        {
-            target = 0;
-            acceleration = 31;
-        }
-        car.Speed += Math.Clamp(target - car.Speed, -acceleration * step, acceleration * step);
-        var grip = Math.Clamp(MathF.Abs(car.Speed) / 5, throttle == 0 ? 0 : 0.3f, 1);
-        var turn = handbrake ? 3.2f : 2.15f;
-        car.Heading = MathF.IEEERemainder(car.Heading + steer * turn * grip * MathF.Sign(car.Speed) * step, MathF.Tau);
-        var travel = car.Speed * step;
-        var x = car.X + MathF.Sin(car.Heading) * travel;
-        var z = car.Z - MathF.Cos(car.Heading) * travel;
-        var here = penetration(car.X, car.Z);
-        bool Allowed(float nx, float nz)
-        {
-            var depth = penetration(nx, nz);
-            return depth <= 0 || depth < here - 0.0001f;
-        }
-
-        if (Allowed(x, z))
-        {
-            car.X = x;
-            car.Z = z;
-        }
-        else if (MathF.Abs(x - car.X) > 0.2f * MathF.Abs(travel) && Allowed(x, car.Z))
-        {
-            car.X = x;
-            car.Speed *= 0.85f;
-        }
-        else if (MathF.Abs(z - car.Z) > 0.2f * MathF.Abs(travel) && Allowed(car.X, z))
-        {
-            car.Z = z;
-            car.Speed *= 0.85f;
-        }
-        else
-        {
-            car.Speed = 0;
-        }
-    }
-
     [Fact]
-    public void The_taxi_without_damage_drives_exactly_as_before_the_cars_had_specs()
+    public void A_random_drive_hits_things_and_reports_every_impact()
     {
         var random = new Random(42);
-        var now = new CarBody { X = -39, Z = 45, Heading = MathF.PI / 2 };
-        var old = new CarBody { X = -39, Z = 45, Heading = MathF.PI / 2 };
+        var car = new CarBody { X = Bay.X, Z = Bay.Z, Heading = MathF.PI / 2 };
         var keys = 0;
         float slides = 0, stops = 0;
         for (var i = 0; i < 20_000; i++)
         {
             if (i % 20 == 0)
                 keys = random.Next(32);
-            var before = MathF.Abs(now.Speed);
-            var impact = CityPhysics.Step(now, keys, Dt, Cars, Cars[0], 0, CityMap.Penetration);
-            OldStep(old, keys, Dt, CityMap.Penetration);
-            Assert.Equal((old.X, old.Z, old.Heading, old.Speed), (now.X, now.Z, now.Heading, now.Speed));
-            // The impact is the speed a stop took, or the share a slide did.
-            if (impact > 0 && now.Speed == 0)
+            var before = car.Velocity;
+            var impact = CityPhysics.Step(car, keys, Dt, Cars, Cars[0], 0, CityMap.Penetration);
+            Assert.True(CityPhysics.BodyDepth(CityMap.Penetration, car.X, car.Z, car.Heading) <= 0.05f);
+            // A stop (straight into something) leaves next to nothing; a slide or a glance goes on.
+            if (impact > 0 && car.Velocity < 1)
                 stops++;
             else if (impact > 0)
             {
                 slides++;
-                Assert.Equal(MathF.Abs(now.Speed) / 0.85f * 0.15f, impact, 3);
+                Assert.True(impact < before + 31 * Dt);
             }
             Assert.True(impact <= before + 31 * Dt + 0.001f);
         }
         Assert.True(slides > 0 && stops > 0, $"the drive should have hit things (slides {slides}, stops {stops})");
+    }
+
+    /// <summary>
+    /// The same drive as Driving.test.ts "drives the shared sample": the page predicts with this
+    /// arithmetic, so the numbers must agree (float vs double: to a few millimetres).
+    /// </summary>
+    [Fact]
+    public void The_shared_sample_drive_ends_where_the_page_expects()
+    {
+        var car = SampleDrive();
+        // In the middle of a drift: sliding left at 14.5 while going 12.3 ahead.
+        Assert.Equal(73.2867f, car.X, 0.01f);
+        Assert.Equal(29.7701f, car.Z, 0.01f);
+        Assert.Equal(-2.70099f, car.Heading, 0.001f);
+        Assert.Equal(12.3313f, car.Speed, 0.01f);
+        Assert.Equal(-14.4979f, car.Slip, 0.01f);
+    }
+
+    private static CarBody SampleDrive()
+    {
+        var car = new CarBody { Heading = MathF.PI / 2 };
+        for (var i = 0; i < 112; i++)
+        {
+            var keys = i < 60 ? 1 : i < 75 ? 1 | 4 : i < 105 ? 1 | 4 | 16 : 1 | 8;
+            CityPhysics.Step(car, keys, Dt, Cars, Cars[0], 0, (_, _) => -1);
+        }
+        return car;
+    }
+
+    private static CarBody AtSpeed(float speed)
+    {
+        var car = new CarBody();
+        for (var i = 0; i < 400 && car.Speed < speed; i++)
+            CityPhysics.Step(car, 1, Dt, Cars, Cars[0], 0, (_, _) => -1);
+        return car;
+    }
+
+    [Fact]
+    public void A_sharp_turn_grips_at_moderate_speed_and_slides_out_at_full_speed()
+    {
+        // 25 units a second, the wheel hard over: the tyres hold.
+        var car = AtSpeed(25);
+        var most = 0f;
+        for (var i = 0; i < 60; i++)
+        {
+            CityPhysics.Step(car, 2 | 4, Dt, Cars, Cars[0], 0, (_, _) => -1); // coasting, turning
+            most = MathF.Max(most, MathF.Abs(car.Slip));
+        }
+        Assert.True(most < 1, $"slid {most}");
+        // Flat out, a short sharp turn slides a little (tyre marks, no drift yet)…
+        car = AtSpeed(31);
+        for (var i = 0; i < 12; i++)
+            CityPhysics.Step(car, 1 | 4, Dt, Cars, Cars[0], 0, (_, _) => -1);
+        Assert.InRange(MathF.Abs(car.Slip), 1, Cars.Grip.Breakaway);
+        // …held on, the rear lets go: a drift out of the turn.
+        for (var i = 0; i < 30; i++)
+            CityPhysics.Step(car, 1 | 4, Dt, Cars, Cars[0], 0, (_, _) => -1);
+        Assert.True(car.Slip < -Cars.Grip.Breakaway, $"slip {car.Slip}");
+        // Straightened out, the tyres catch again.
+        for (var i = 0; i < 90; i++)
+            CityPhysics.Step(car, 1, Dt, Cars, Cars[0], 0, (_, _) => -1);
+        Assert.True(MathF.Abs(car.Slip) < 0.5f, $"slip {car.Slip}");
+    }
+
+    [Fact]
+    public void The_handbrake_throws_the_car_into_a_drift()
+    {
+        var car = AtSpeed(20);
+        for (var i = 0; i < 15; i++)
+            CityPhysics.Step(car, 1 | 4 | 16, Dt, Cars, Cars[0], 0, (_, _) => -1);
+        Assert.True(car.Slip < -Cars.Grip.Breakaway, $"slip {car.Slip}");
+    }
+
+    /// <summary>A wall along x = 10 (the car's side of it is x &lt; 10), as a round car of CarRadius meets it.</summary>
+    private static float Wall(float x, float z) => x + CityMap.CarRadius - 10;
+
+    /// <summary>A car at that heading with its body just clear of the wall.</summary>
+    private static CarBody AtWall(float heading, float speed)
+    {
+        var x = 10 - CityPhysics.BodyRadius - MathF.Abs(MathF.Sin(heading)) * CityPhysics.BodyReach - 0.01f;
+        return new CarBody { X = x, Heading = heading, Speed = speed };
+    }
+
+    [Fact]
+    public void A_glancing_hit_leads_the_car_along_the_wall_and_a_head_on_one_stops_it()
+    {
+        // Heading north, a little to the east (0.3 rad), touching the wall: a glance.
+        var car = AtWall(0.3f, 20);
+        var impact = CityPhysics.Step(car, 1, Dt, Cars, Cars[0], 0, Wall);
+        Assert.True(car.Velocity > 18, $"kept {car.Velocity}");
+        Assert.True(car.Heading < 0.3f, "turned along the wall");
+        Assert.True(car.Z < 0, "went on along the wall");
+        Assert.True(impact < CityPhysics.HarmlessImpact, $"impact {impact}");
+        for (var i = 0; i < 30; i++)
+            CityPhysics.Step(car, 1, Dt, Cars, Cars[0], 0, Wall);
+        Assert.True(car.Velocity > 18 && MathF.Abs(car.Heading) < 0.05f, $"{car.Velocity} {car.Heading}");
+        Assert.True(CityPhysics.BodyDepth(Wall, car.X, car.Z, car.Heading) <= 0.001f);
+        // Straight into it: stopped, the whole speed is the impact.
+        var head = AtWall(MathF.PI / 2, 20);
+        Assert.True(CityPhysics.Step(head, 1, Dt, Cars, Cars[0], 0, Wall) > 19);
+        Assert.True(head.Velocity < 0.5f, $"{head.Velocity}");
+    }
+
+    /// <summary>A lamp post at the origin: a round car of CarRadius is that deep in it.</summary>
+    private static float Post(float x, float z) => CityMap.CarRadius + 0.15f - MathF.Sqrt(x * x + z * z);
+
+    [Fact]
+    public void A_car_passes_close_by_a_post_and_slides_round_one_it_clips()
+    {
+        // Driving north 1.4 to the side of the post: the old round body (1.65) caught it, the
+        // car's own width (1.15 + the post) clears it.
+        var car = new CarBody { X = 1.4f, Z = 10, Speed = 20 };
+        for (var i = 0; i < 40; i++)
+            Assert.Equal(0, CityPhysics.Step(car, 1, Dt, Cars, Cars[0], 0, Post));
+        Assert.True(car.Z < -10);
+        // Clipping it 0.8 off the middle: the car is pushed round it and drives on.
+        car = new CarBody { X = 0.8f, Z = 10, Speed = 20 };
+        for (var i = 0; i < 40; i++)
+            CityPhysics.Step(car, 1, Dt, Cars, Cars[0], 0, Post);
+        Assert.True(car.Z < -8, $"stuck at {car.Z}");
+        Assert.True(car.Velocity > 12, $"speed {car.Velocity}");
+    }
+
+    [Fact]
+    public void A_car_sliding_sideways_is_not_standing_still()
+    {
+        var car = new CarBody { Speed = 0.5f, Slip = 8 };
+        Assert.True(car.Velocity > CityWorld.PickupSpeed);
     }
 
     [Fact]
@@ -220,7 +316,7 @@ public class CityGameplayTests
         Assert.Equal(100, driver.Damage);
         Assert.Contains(notices, n => n.Kind == CityNotice.Wrecked);
 
-        (driver.X, driver.Z, driver.Heading, driver.Speed, driver.Keys) = (-40, 3, MathF.PI / 2, 0, 1);
+        (driver.X, driver.Z, driver.Heading, driver.Speed, driver.Keys) = (-56, -23, MathF.PI / 2, 0, 1);
         Run(world, 2);
         Assert.Equal(Cars.WreckedSpeed, driver.Speed, 3);
     }
@@ -292,23 +388,24 @@ public class CityGameplayTests
         });
 
         // Every spot (a pickup or a destination) can be served: a car fits on the asphalt
-        // (4.35 from a road's axis at most), free of everything, within the pickup radius.
+        // (half the road less its radius from the axis at most), free of everything, within the pickup radius.
         Assert.All(CityOrders.Spots, s =>
         {
             var served = false;
             for (var x = s.X - 9; x <= s.X + 9 && !served; x += 0.5f)
                 for (var z = s.Z - 9; z <= s.Z + 9 && !served; z += 0.5f)
                 {
-                    float OffAxis(float v) => MathF.Abs(v - MathF.Round(v / 48) * 48);
-                    var onRoad = OffAxis(x) <= 6 - CityMap.CarRadius || OffAxis(z) <= 6 - CityMap.CarRadius;
+                    var onRoad = MathF.Abs(OffAxis(x)) <= CityMap.RoadHalf - CityMap.CarRadius
+                        || MathF.Abs(OffAxis(z)) <= CityMap.RoadHalf - CityMap.CarRadius;
                     var near = MathF.Sqrt((x - s.X) * (x - s.X) + (z - s.Z) * (z - s.Z)) <= CityWorld.PickupRadius - 0.5f;
                     served = onRoad && near && CityMap.Penetration(x, z) <= 0;
                 }
             Assert.True(served, $"no place to stop at ({s.X}, {s.Z})");
             // And without leaving the lane next to it.
-            var lane = MathF.Abs(s.X - MathF.Round(s.X / 48) * 48) < MathF.Abs(s.Z - MathF.Round(s.Z / 48) * 48)
-                ? (X: MathF.Round(s.X / 48) * 48 + MathF.Sign(s.X - MathF.Round(s.X / 48) * 48) * 3, s.Z)
-                : (s.X, Z: MathF.Round(s.Z / 48) * 48 + MathF.Sign(s.Z - MathF.Round(s.Z / 48) * 48) * 3);
+            var half = CityMap.RoadHalf / 2;
+            var lane = MathF.Abs(OffAxis(s.X)) < MathF.Abs(OffAxis(s.Z))
+                ? (X: CityMap.NearestRoad(s.X) + MathF.Sign(OffAxis(s.X)) * half, s.Z)
+                : (s.X, Z: CityMap.NearestRoad(s.Z) + MathF.Sign(OffAxis(s.Z)) * half);
             Assert.True(CityMap.Penetration(lane.Item1, lane.Item2) <= 0, $"the lane at ({s.X}, {s.Z}) is blocked");
         });
 
@@ -339,14 +436,14 @@ public class CityGameplayTests
         Assert.Equal(target - 1, world.Orders.Free.Count);
         world.Act(driver, CityAction.CancelOrder, 0);
         Assert.Equal(target, world.Orders.Free.Count);
-        Park(driver, -39, 45);
+        Park(driver, Bay);
         Run(world, 12);
         Assert.Equal(target, world.Orders.Free.Count);
         Assert.Contains(order, world.Orders.Free);
 
         // While it is carried nothing new appears at its pickup, however often the pool turns over.
         order = Take(world, driver);
-        Park(driver, -39, 45);
+        Park(driver, Bay);
         for (var i = 0; i < 4000; i++)
         {
             world.Tick(Dt);
@@ -409,7 +506,7 @@ public class CityGameplayTests
         Assert.Equal(2, driver.Profile.Streak);
 
         // A taken order's place is filled a few seconds later, somewhere else.
-        Park(driver, -39, 45);
+        Park(driver, Bay);
         Run(world, 9);
         Assert.Equal(CityOrders.Target(1), world.Orders.Free.Count);
     }
@@ -419,7 +516,7 @@ public class CityGameplayTests
     {
         var (world, driver, notices) = NewWorld();
         var order = Take(world, driver, CityOrder.Passenger);
-        Park(driver, -39, 45);
+        Park(driver, Bay);
         Run(world, order.LimitSeconds + 1);
         Deliver(world, driver);
         var late = (int)Math.Round(order.Fare * 0.5, MidpointRounding.AwayFromZero);
@@ -507,7 +604,7 @@ public class CityGameplayTests
 
         // Inside, but rolling.
         notices.Clear();
-        (driver.X, driver.Z, driver.Speed) = (-16, 44, 2);
+        (driver.X, driver.Z, driver.Speed) = (InGarage.X, InGarage.Z, 2);
         world.Act(driver, CityAction.Buy, 1);
         Assert.Equal(CityNotice.NotInGarage, Assert.Single(notices).Kind);
 
@@ -521,7 +618,7 @@ public class CityGameplayTests
     {
         var (world, driver, notices) = NewWorld();
         var order = Take(world, driver, CityOrder.Parcel);
-        Park(driver, -16, 44);
+        Park(driver, InGarage);
         notices.Clear();
 
         world.Act(driver, CityAction.Buy, 1);
@@ -569,7 +666,7 @@ public class CityGameplayTests
     {
         var (world, driver, notices) = NewWorld();
         var profile = driver.Profile;
-        Park(driver, -16, 44);
+        Park(driver, InGarage);
         world.Act(driver, CityAction.Repair, 0); // nothing to repair
         Assert.Empty(notices);
 
@@ -648,6 +745,12 @@ public class CityGameplayTests
     [Fact]
     public void Pedestrians_keep_to_the_sidewalks_of_the_inner_blocks_and_cross_at_the_corners()
     {
+        const float E = 0.01f;
+        // Every block's sidewalk lines: an axis plus or minus the sidewalk's line.
+        var axes = CityMap.RoadCenters;
+        var Lines = axes.SelectMany((a, i) => new[] { i > 0 ? a - CityWalkers.Sidewalk : float.NaN, i < axes.Count - 1 ? a + CityWalkers.Sidewalk : float.NaN })
+            .Where(l => !float.IsNaN(l)).Order().ToArray();
+        bool OnRoad(float at) => axes.Skip(1).SkipLast(1).Any(a => MathF.Abs(at - a) < CityWalkers.Sidewalk - 1);
         var walkers = new CityWalkers(new Random(11));
         var crossed = false;
         for (var i = 0; i < 40_000; i++)
@@ -655,13 +758,13 @@ public class CityGameplayTests
             walkers.Tick(Dt, [], null);
             foreach (var w in walkers.Walkers)
             {
-                var (ax, az) = (MathF.Abs(w.X), MathF.Abs(w.Z));
-                const float near = CityWalkers.Sidewalk, far = 48 - CityWalkers.Sidewalk, e = 0.01f;
                 // On a block's ring, or between two blocks on the corner's line.
-                var onLineX = MathF.Abs(ax - near) < e || MathF.Abs(ax - far) < e;
-                var onLineZ = MathF.Abs(az - near) < e || MathF.Abs(az - far) < e;
-                Assert.True((onLineX && az <= far + e) || (onLineZ && ax <= far + e), $"walker at ({w.X}, {w.Z})");
-                crossed |= ax < near - 1 || az < near - 1;
+                var (lo, hi) = (Lines[0], Lines[^1]);
+                var onLineX = Lines.Any(l => MathF.Abs(w.X - l) < E);
+                var onLineZ = Lines.Any(l => MathF.Abs(w.Z - l) < E);
+                Assert.True((onLineX && w.Z >= lo - E && w.Z <= hi + E) || (onLineZ && w.X >= lo - E && w.X <= hi + E),
+                    $"walker at ({w.X}, {w.Z})");
+                crossed |= OnRoad(w.X) || OnRoad(w.Z);
             }
         }
         Assert.True(crossed);
@@ -679,7 +782,7 @@ public class CityGameplayTests
         CityWalkers.Walker? walker = null;
         for (var i = 0; i < 2000 && walker == null; i++)
         {
-            Park(driver, -39, 45);
+            Park(driver, Bay);
             world.Tick(Dt);
             walker = world.Walkers.Walkers.FirstOrDefault(w =>
                 w.State == CityWalkers.Walking && world.Penetration(w.X, w.Z, driver) < -0.5f);
@@ -700,10 +803,10 @@ public class CityGameplayTests
         Assert.Equal(90, order.Quality); // the passenger saw it
 
         // They get up; the next fall is a new fine — as much of it as there is money.
-        Park(driver, -39, 45);
+        Park(driver, Bay);
         Run(world, 5);
         Assert.NotEqual(CityWalkers.Down, walker.State);
-        for (var i = 0; i < 5; i++)
+        for (var i = 0; i < 300 && walker.State != CityWalkers.Down; i++) // until it is clear of the lamps and planters
             RaceOver();
         Assert.Equal(0, driver.Profile.Money);
         Assert.Equal(new Told(CityNotice.PedestrianFine, 20, 0), notices[^1]);
@@ -725,14 +828,19 @@ public class CityGameplayTests
         Assert.Equal(traffic.Cars.Count, traffic.Cars.Select(c => c.Id).Distinct().Count());
         var deadEnd = false;
         var ghosts = 0;
+        // The garage street: between the nodes x = −84 and −28 on the road z = 84.
+        var (roads, half) = (CityMap.RoadCenters, CityMap.RoadHalf);
+        var (streetFrom, streetTo, streetZ) = (roads[0] + half, roads[1] - half, roads[^1]);
+        var lane = half / 2;
         for (var i = 0; i < 40_000; i++)
         {
             traffic.Tick(Dt, [], 0);
             foreach (var car in traffic.Cars)
             {
-                Assert.False(car.X is > -42 and < -6 && car.Z is > 42 and < 54, $"on the garage street: ({car.X}, {car.Z})");
+                Assert.False(car.X > streetFrom && car.X < streetTo && MathF.Abs(car.Z - streetZ) < half,
+                    $"on the garage street: ({car.X}, {car.Z})");
                 Assert.InRange(car.Speed, 0, CityTraffic.CruiseSpeed + 0.001f);
-                deadEnd |= car.X < -42 && car.Z > 42;
+                deadEnd |= car.X < streetFrom && car.Z > streetZ - half;
                 // Solid cars never overlap, on a street or turning through an intersection.
                 foreach (var other in traffic.Cars)
                     if (other.Id < car.Id && !other.Ghost && !car.Ghost)
@@ -740,21 +848,20 @@ public class CityGameplayTests
                             >= 2 * CityMap.CarRadius, $"step {i}: {car.Id} and {other.Id} overlap at ({car.X}, {car.Z})");
                 ghosts += car.Ghost ? 1 : 0;
 
-                // On a street (away from the intersections): the lane 3 to the right of the axis.
+                // On a street (away from the intersections): the middle of the right-hand lane.
                 var (fx, fz) = Forward(car);
                 var alongX = MathF.Abs(fx) > 0.999f;
                 var alongZ = MathF.Abs(fz) > 0.999f;
-                float OffAxis(float v) => v - MathF.Round(v / 48) * 48;
-                if (alongX && MathF.Abs(OffAxis(car.X)) > 7)
-                    Assert.Equal(3 * fx, OffAxis(car.Z), 2);
-                if (alongZ && MathF.Abs(OffAxis(car.Z)) > 7)
-                    Assert.Equal(-3 * fz, OffAxis(car.X), 2);
+                if (alongX && MathF.Abs(OffAxis(car.X)) > half + 1)
+                    Assert.Equal(lane * fx, OffAxis(car.Z), 2);
+                if (alongZ && MathF.Abs(OffAxis(car.Z)) > half + 1)
+                    Assert.Equal(-lane * fz, OffAxis(car.X), 2);
             }
         }
         Assert.True(deadEnd, "nobody visited the dead end");
         // Jams at the intersections resolve themselves: ghosts are rare and pass.
         Assert.True(ghosts < 40_000 * traffic.Cars.Count / 10, $"ghost steps: {ghosts}");
-        Assert.All(traffic.Cars, c => Assert.True(MathF.Max(MathF.Abs(c.X), MathF.Abs(c.Z)) < 56));
+        Assert.All(traffic.Cars, c => Assert.True(MathF.Max(MathF.Abs(c.X), MathF.Abs(c.Z)) < roads[^1] + half + 2));
     }
 
     [Fact]
@@ -763,7 +870,7 @@ public class CityGameplayTests
         var traffic = new CityTraffic(new Random(3), count: 1);
         var car = traffic.Cars[0];
         // Until it is in the first half of a street: room to stop before the intersection.
-        float FromNode(float v) => MathF.Abs(v - MathF.Round(v / 48) * 48);
+        var half = CityMap.RoadHalf;
         for (var i = 0; i < 2000; i++)
         {
             traffic.Tick(Dt, [], 0);
@@ -771,7 +878,7 @@ public class CityGameplayTests
             var along = MathF.Abs(dx) > 0.999f ? car.X : car.Z;
             var ahead = MathF.Abs(dx) > 0.999f ? dx : dz;
             // Just left an intersection: the node behind is the nearest one.
-            if (FromNode(along) is > 8 and < 12 && (along - MathF.Round(along / 48) * 48) * ahead > 0)
+            if (MathF.Abs(OffAxis(along)) > half + 2 && MathF.Abs(OffAxis(along)) < half + 6 && OffAxis(along) * ahead > 0)
                 break;
         }
         Assert.Equal(CityTraffic.CruiseSpeed, car.Speed, 2);
@@ -786,12 +893,12 @@ public class CityGameplayTests
         Assert.True(Distance() > 2 * CityMap.CarRadius + 1, $"stopped {Distance()} away");
         Assert.False(car.Ghost);
 
-        // A car in the next lane (the oncoming one, 6 aside) is nobody's business.
+        // A car in the next lane (the oncoming one, half a road aside) is nobody's business.
         var free = new CityTraffic(new Random(3), count: 1);
         var passing = free.Cars[0];
         var (px, pz) = Forward(passing);
         for (var t = 0f; t < 1; t += Dt)
-            free.Tick(Dt, [new CityObstacle(passing.X + px * 5 + pz * 6, passing.Z + pz * 5 - px * 6, CityMap.CarRadius)], 1);
+            free.Tick(Dt, [new CityObstacle(passing.X + px * 5 + pz * half, passing.Z + pz * 5 - px * half, CityMap.CarRadius)], 1);
         Assert.Equal(CityTraffic.CruiseSpeed, passing.Speed, 2);
 
         for (var t = 0f; t < 5.5f; t += Dt)

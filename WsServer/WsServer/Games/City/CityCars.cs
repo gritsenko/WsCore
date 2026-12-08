@@ -9,8 +9,15 @@ public sealed record CityCar(
 
 public sealed record CityHandbrake(float Deceleration, float Turn);
 
+/// <summary>
+/// How the tyres hold sideways, in units per second² taken off the sideways speed: <c>Hold</c>
+/// while gripping, <c>Slide</c> once the car slides faster than <c>Breakaway</c> sideways (a
+/// drift keeps going), <c>Handbrake</c> with the rear wheels locked.
+/// </summary>
+public sealed record CityGrip(float Hold, float Slide, float Breakaway, float Handbrake);
+
 /// <summary>The cars and the numbers every car shares, read once from the embedded Cars.json.</summary>
-public sealed record CityCars(CityHandbrake Handbrake, float Coast, float WreckedSpeed, float DamageSpeedLoss, CityCar[] Cars)
+public sealed record CityCars(CityHandbrake Handbrake, CityGrip Grip, float Coast, float WreckedSpeed, float DamageSpeedLoss, CityCar[] Cars)
 {
     public static readonly CityCars Default = Load();
 

@@ -72,9 +72,11 @@ function appendModel(out: Builder, model: VoxelModel, options: MeshOptions): voi
   const [ox, oy, oz] = options.origin ?? [0, 0, 0];
   const dims = [model.sx, model.sy, model.sz];
   const p = [0, 0, 0];
+  const data = model.data;
+  const strides = [1, model.sx, model.sx * model.sy];
   const solid = (x: number, y: number, z: number): boolean =>
-    model.contains(x, y, z)
-      ? model.get(x, y, z) !== 0
+    x >= 0 && y >= 0 && z >= 0 && x < dims[0] && y < dims[1] && z < dims[2]
+      ? data[x + strides[1] * y + strides[2] * z] !== 0
       : outside !== undefined && outside(x + ox, y + oy, z + oz);
 
   for (let d = 0; d < 3; d++) {
@@ -82,6 +84,9 @@ function appendModel(out: Builder, model: VoxelModel, options: MeshOptions): voi
     const v = (d + 2) % 3;
     const du = dims[u];
     const dv = dims[v];
+    const sd = strides[d];
+    const su = strides[u];
+    const sv = strides[v];
     const mask = new Int32Array(du * dv);
     const eu = [0, 0, 0];
     const ev = [0, 0, 0];
@@ -91,21 +96,28 @@ function appendModel(out: Builder, model: VoxelModel, options: MeshOptions): voi
       for (let s = 0; s < dims[d]; s++) {
         // Only the bottom layer's downward faces are skipped; inner overhangs stay.
         const skipSlice = skipBottom === true && d === 1 && side === -1 && s === 0;
+        // The neighbour on the face's side is inside the model: read it straight from the array.
+        const neighbourInside = s + side >= 0 && s + side < dims[d];
         let n = 0;
         for (let j = 0; j < dv; j++) {
-          for (let i = 0; i < du; i++, n++) {
-            p[d] = s;
-            p[u] = i;
-            p[v] = j;
-            const material = model.get(p[0], p[1], p[2]);
+          let at = s * sd + j * sv;
+          for (let i = 0; i < du; i++, n++, at += su) {
+            const material = data[at];
             if (material === 0 || skipSlice) {
               mask[n] = 0;
               continue;
             }
+            if (neighbourInside && data[at + side * sd] !== 0) {
+              mask[n] = 0;
+              continue;
+            }
+            p[d] = s;
+            p[u] = i;
+            p[v] = j;
             const qx = p[0] + (d === 0 ? side : 0);
             const qy = p[1] + (d === 1 ? side : 0);
             const qz = p[2] + (d === 2 ? side : 0);
-            if (solid(qx, qy, qz)) {
+            if (!neighbourInside && solid(qx, qy, qz)) {
               mask[n] = 0;
               continue;
             }

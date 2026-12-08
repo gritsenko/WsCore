@@ -72,14 +72,28 @@ export function repairOffer(profile: CityProfile): RepairOffer {
   return { label: `Починить на ${percent} % за ${money(cost)}`, enabled: true, cost };
 }
 
-/** A car's four bars, 0..1 against the best car in each. */
-export function carStats(spec: CarSpec): { label: string; value: number }[] {
-  const best = (pick: (car: CarSpec) => number) => Math.max(...carSpecs.map(pick));
+/** How a car's stat compares with the other cars': its strength, its weakness, or between. */
+export type StatTone = 'good' | 'mid' | 'bad';
+
+/**
+ * A car's four bars, 0..1 against the best car in each, toned by the car's place among the
+ * cars: the best in that stat is a strength (green), the worst a weakness (red).
+ */
+export function carStats(spec: CarSpec): { label: string; value: number; tone: StatTone }[] {
+  const stat = (label: string, pick: (car: CarSpec) => number) => {
+    const all = carSpecs.map(pick);
+    const best = Math.max(...all);
+    const worst = Math.min(...all);
+    const own = pick(spec);
+    const tone: StatTone =
+      best === worst ? 'mid' : own === best ? 'good' : own === worst ? 'bad' : 'mid';
+    return { label, value: own / best, tone };
+  };
   return [
-    { label: 'Скорость', value: spec.maxSpeed / best(car => car.maxSpeed) },
-    { label: 'Разгон', value: spec.acceleration / best(car => car.acceleration) },
-    { label: 'Управление', value: spec.turn / best(car => car.turn) },
-    { label: 'Прочность', value: spec.durability / best(car => car.durability) },
+    stat('Скорость', car => car.maxSpeed),
+    stat('Разгон', car => car.acceleration),
+    stat('Управление', car => car.turn),
+    stat('Прочность', car => car.durability),
   ];
 }
 

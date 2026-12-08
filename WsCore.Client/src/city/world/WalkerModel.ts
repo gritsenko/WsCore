@@ -34,12 +34,13 @@ interface Look {
 
 /** Clothes by `CityWalker.look` (taken modulo). */
 export const walkerLooks: readonly Look[] = [
-  { skin: 0xe2b48c, hair: 0x3a2a1e, shirt: 0xc8463c, trousers: 0x33435c },
-  { skin: 0xc68c5e, hair: 0x1d1a18, shirt: 0x3f8fbf, trousers: 0x2c2f36 },
-  { skin: 0xf0c8a4, hair: 0xd9b25a, shirt: 0xe9e2d0, trousers: 0x6b4f3a, long: true },
-  { skin: 0x8a5a3c, hair: 0x18120f, shirt: 0xe0a431, trousers: 0x3d5a45 },
-  { skin: 0xe2b48c, hair: 0x9a4a2c, shirt: 0x6c58a8, trousers: 0x23262c, long: true },
-  { skin: 0xd9a47c, hair: 0xb9b9b4, shirt: 0x4f7a52, trousers: 0x55504a },
+  // Coats and hoods in the dusk's colours, a bright one now and then.
+  { skin: 0xd8a888, hair: 0x2a201a, shirt: 0x3a3634, trousers: 0x23252b },
+  { skin: 0xb07c58, hair: 0x15120f, shirt: 0x5a2f3a, trousers: 0x26282e },
+  { skin: 0xe8c0a0, hair: 0xb8c4c8, shirt: 0x2e4a52, trousers: 0x3a342e, long: true },
+  { skin: 0x8a5a3c, hair: 0x18120f, shirt: 0x6a5a3a, trousers: 0x2c3330 },
+  { skin: 0xd8a888, hair: 0xff3d9a, shirt: 0x24242a, trousers: 0x1c1d22, long: true },
+  { skin: 0xc89878, hair: 0x6a6a68, shirt: 0x7a3a26, trousers: 0x34302c },
 ];
 
 const lookOf = (look: number): number => {

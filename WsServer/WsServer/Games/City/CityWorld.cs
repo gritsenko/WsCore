@@ -80,8 +80,7 @@ public sealed class CityWorld
             return null;
         for (var bay = 0; bay < Capacity; bay++)
         {
-            var x = -39 + bay % 8 * 5;
-            var z = 45 + bay / 8 * 5;
+            var (x, z) = CityMap.Bay(bay);
             if (Penetration(x, z, null) > 0)
                 continue;
             var driver = new CityDriver
@@ -198,7 +197,7 @@ public sealed class CityWorld
     }
 
     public static bool InGarage(CityDriver driver) =>
-        driver.X is >= -25 and <= -7 && driver.Z is >= 41 and <= 47 && MathF.Abs(driver.Speed) < GarageSpeed;
+        CityMap.InGarageZone(driver.X, driver.Z) && driver.Velocity < GarageSpeed;
 
     private void Repair(CityDriver driver)
     {
@@ -283,7 +282,7 @@ public sealed class CityWorld
     /// <summary>Taking and delivering: stop (nearly) next to the spot and stay for a moment.</summary>
     private void Serve(CityDriver driver, float dt)
     {
-        var slow = MathF.Abs(driver.Speed) < PickupSpeed;
+        var slow = driver.Velocity < PickupSpeed;
         if (driver.Order is { } carried)
         {
             if (!slow || !Near(driver, carried.ToX, carried.ToZ))

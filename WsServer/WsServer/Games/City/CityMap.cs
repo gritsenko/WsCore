@@ -2,18 +2,43 @@ using System.Text.Json;
 
 namespace WsServer.Games;
 
-/// <summary>The district (District.json, shared with the page): the limit, the roads and every box a car stops at.</summary>
+/// <summary>
+/// The district (District.json, made by tools/city/district.mjs and shared with the page):
+/// the limit, the road grid, the garage, the spawn bays and every box a car stops at.
+/// </summary>
 public static class CityMap
 {
     public const float CarRadius = 1.65f;
-    /// <summary>Distance between neighbouring road axes (they are at -48, 0, 48 on both axes).</summary>
-    public const float Block = 48;
-    /// <summary>Half the road's width: an intersection is the square of this half-size around its node.</summary>
-    public const float RoadHalf = 6;
 
     private static readonly District Map = LoadDistrict();
 
     public static float Limit => Map.Limit;
+    /// <summary>The road axes, the same on x and z: the grid's nodes are every pair of them.</summary>
+    public static IReadOnlyList<float> RoadCenters => Map.RoadCenters;
+    /// <summary>Half the road's width: an intersection is the square of this half-size around its node.</summary>
+    public static float RoadHalf => Map.RoadWidth / 2;
+    /// <summary>The sidewalk's width beyond the road's edge.</summary>
+    public static float Sidewalk => Map.Sidewalk;
+    /// <summary>Where a car stops to use the garage.</summary>
+    public static (float MinX, float MaxX, float MinZ, float MaxZ) Garage =>
+        (Map.Garage.MinX, Map.Garage.MaxX, Map.Garage.MinZ, Map.Garage.MaxZ);
+
+    /// <summary>The nearest road axis to a coordinate.</summary>
+    public static float NearestRoad(float at)
+    {
+        var best = Map.RoadCenters[0];
+        foreach (var road in Map.RoadCenters)
+            if (MathF.Abs(road - at) < MathF.Abs(best - at))
+                best = road;
+        return best;
+    }
+
+    public static bool InGarageZone(float x, float z) =>
+        x >= Map.Garage.MinX && x <= Map.Garage.MaxX && z >= Map.Garage.MinZ && z <= Map.Garage.MaxZ;
+
+    /// <summary>The spawn bay of this number: rows of bays on the garage street, nose to +x.</summary>
+    public static (float X, float Z) Bay(int bay) =>
+        (Map.Bays.X + bay % Map.Bays.PerRow * Map.Bays.Step, Map.Bays.Z + bay / Map.Bays.PerRow * Map.Bays.Step);
 
     /// <summary>How deep a car at (x, z) would be in the limit or an obstacle; ≤ 0 = free.</summary>
     public static float Penetration(float x, float z)
@@ -46,11 +71,21 @@ public static class CityMap
         return JsonSerializer.Deserialize<District>(stream, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
     }
 
-    private sealed record District(float Limit, Box[] Buildings, Box[]? Props)
+    private sealed record District(
+        float Limit,
+        float[] RoadCenters,
+        float RoadWidth,
+        float Sidewalk,
+        Zone Garage,
+        Bays Bays,
+        Box[] Buildings,
+        Box[]? Props)
     {
         /// <summary>Buildings, then trees, lamps and containers: every box a car stops at.</summary>
         public Box[] Obstacles { get; } = [.. Buildings, .. Props ?? []];
     }
 
     private sealed record Box(float X, float Z, float Width, float Depth);
+    private sealed record Zone(float MinX, float MaxX, float MinZ, float MaxZ);
+    private sealed record Bays(float X, float Z, float Step, int PerRow);
 }

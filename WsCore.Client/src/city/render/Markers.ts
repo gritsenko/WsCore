@@ -1,3 +1,4 @@
+import { setText } from '../hud/Dom';
 import * as THREE from 'three';
 import { CargoKind, type CityOrder } from '../net/Wire';
 import { money } from '../hud/Format';
@@ -22,8 +23,6 @@ interface Marker {
 
 const iconOf = (kind: CargoKind): MarkerIcon =>
   kind === CargoKind.Parcel ? MarkerIcon.Parcel : MarkerIcon.Passenger;
-/** The icon turns to the camera (which looks along the diagonal). */
-const faceCamera = Math.PI / 4;
 /** Lifted a hair off the ground so the ring never fights with the pavement. */
 const ringLift = 0.02;
 /** Where the label sits above the ground: over the passenger's head, the box, the arrow. */
@@ -73,7 +72,7 @@ export class Markers {
     let icon: THREE.Mesh | null = null;
     if (kind !== MarkerIcon.Passenger) {
       icon = new THREE.Mesh(this.geometry(this.geometries, kind, markerMesh), this.material);
-      icon.rotation.y = faceCamera;
+      icon.rotation.order = 'YXZ';
       icon.castShadow = kind === MarkerIcon.Parcel;
       this.scene.add(icon);
       icon.visible = false;
@@ -111,7 +110,7 @@ export class Markers {
       marker.x = order.x;
       marker.z = order.z;
       const label = money(fare(order));
-      if (label !== marker.label) marker.tag.textContent = marker.label = label;
+      if (label !== marker.label) setText(marker.tag, (marker.label = label));
     }
     for (const [id, marker] of this.orders) {
       if (seen.has(id)) continue;
@@ -146,6 +145,10 @@ export class Markers {
         marker.kind === MarkerIcon.Destination
           ? 3.2 + Math.round(Math.sin(now / 380 + marker.seed * 1.7) * 2) * 0.125
           : 0;
+      // The icon turns to the camera; the floating arrow also leans back to face it, or a
+      // camera looking almost straight down would see it edge-on.
+      marker.icon.rotation.y = view.yaw;
+      marker.icon.rotation.x = marker.kind === MarkerIcon.Destination ? -view.pitch : 0;
       marker.icon.position.set(marker.x, ground + lift, marker.z);
       view.snap(marker.icon.position);
       marker.icon.visible = visible;

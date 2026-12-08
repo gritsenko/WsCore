@@ -10,6 +10,19 @@ import {
   type CityWalker,
 } from './net/Wire';
 import { carSpec, impactDamage } from './Driving';
+import { bay, cityMap } from './world/CityWorld';
+
+/** The district's geometry, as the server builds its traffic, sidewalks and order spots from it. */
+const roads = cityMap.roadCenters;
+const half = cityMap.roadWidth / 2;
+/** The middle of the right-hand lane (CityTraffic.Lane). */
+const lane = half / 2;
+/** Where pedestrians walk, from a road's axis (CityWalkers.Sidewalk). */
+const walk = half + cityMap.sidewalk * 0.75;
+/** Where orders wait, from a road's axis (CityOrders: the curb). */
+const curb = half + 0.8;
+/** Between two road axes. */
+const mid = (a: number, b: number) => (roads[a] + roads[b]) / 2;
 
 /**
  * A stand-in for the server when the game is opened outside the portal: a profile, a few
@@ -26,8 +39,8 @@ export class SoloMock {
     earned: 2400,
     orderId: 7,
     orderKind: CargoKind.Passenger,
-    orderX: -6.8,
-    orderZ: -30,
+    orderX: mid(2, 3),
+    orderZ: roads[1] + curb,
     orderReward: 84,
     orderDeadlineMs: 0,
     orderTipMs: 0,
@@ -38,13 +51,13 @@ export class SoloMock {
   };
 
   private readonly orders: CityOrder[] = [
-    { id: 1, kind: CargoKind.Passenger, x: -30, z: 54.8, reward: 46 },
-    { id: 2, kind: CargoKind.Parcel, x: -54.8, z: 30, reward: 58 },
-    { id: 3, kind: CargoKind.Passenger, x: 6.8, z: 22, reward: 71 },
+    { id: 1, kind: CargoKind.Passenger, x: mid(1, 2), z: roads[1] - curb, reward: 46 },
+    { id: 2, kind: CargoKind.Parcel, x: roads[2] + curb, z: mid(1, 2), reward: 58 },
+    { id: 3, kind: CargoKind.Passenger, x: mid(0, 1), z: roads[2] - curb, reward: 71 },
   ];
 
   /** Where the car starts. */
-  readonly start = { x: -39, z: 45, heading: Math.PI / 2, speed: 0 };
+  readonly start = { ...bay(0), heading: Math.PI / 2, speed: 0 };
 
   /**
    * The page's query can set the scene up, to look at a state without driving into it:
@@ -75,50 +88,65 @@ export class SoloMock {
       profile.orderDeadlineMs = timeMs + 40_000;
       profile.orderTipMs = timeMs + 28_000;
     }
-    const traffic: CityNpc[] = [0, 1, 2, 3].map(index => ({
-      id: index + 1,
-      ...loop((timeMs / 1000) * 11 + index * 47),
-      speed: 11,
-      color: index * 3,
-      ghost: index === 3,
-    }));
+    // Traffic circles real blocks (never the garage street) in the right-hand lane.
+    const circuits: [number, number, number][] = [
+      [1, 1, 0],
+      [1, 1, 0.5],
+      [2, 0, 0.2],
+      [0, 1, 0.7],
+    ];
+    const traffic: CityNpc[] = circuits.map(([bx, bz, offset], index) => {
+      const around = blockLoop(bx, bz);
+      return {
+        id: index + 1,
+        ...around.at((timeMs / 1000) * 11 + offset * around.length),
+        speed: 11,
+        color: index * 3,
+        ghost: index === 3,
+      };
+    });
     const stroll = (offset: number, span: number) => {
       const phase = (timeMs / 1000) * 1.4 + offset;
       const lap = phase % (span * 2);
       return lap < span ? { at: lap, back: false } : { at: span * 2 - lap, back: true };
     };
-    const a = stroll(0, 30);
-    const b = stroll(11, 24);
+    // Pedestrians on the sidewalks of the middle block and of the block by the garage street.
+    const top = roads[1] + walk;
+    const left = roads[1] + walk;
+    const length = roads[2] - roads[1] - walk * 2;
+    const a = stroll(0, length);
+    const b = stroll(11, length);
+    const [p1, , p3] = this.orders;
     const walkers: CityWalker[] = [
       {
         id: 1,
-        x: -40 + a.at,
-        z: 39.9,
+        x: left + a.at,
+        z: top,
         heading: a.back ? -Math.PI / 2 : Math.PI / 2,
         state: WalkerState.Walking,
         look: 0,
       },
       {
         id: 2,
-        x: -8.1,
-        z: 36 - b.at,
+        x: left,
+        z: top + length - b.at,
         heading: b.back ? Math.PI : 0,
         state: WalkerState.Walking,
         look: 1,
       },
-      { id: 3, x: -22, z: 40.4, heading: Math.PI, state: WalkerState.Standing, look: 2 },
-      { id: 4, x: -12, z: 44, heading: 0, state: WalkerState.KnockedDown, look: 3 },
+      { id: 3, x: mid(1, 2) + 6, z: top, heading: Math.PI, state: WalkerState.Standing, look: 2 },
+      { id: 4, x: left + 4, z: mid(1, 2), heading: 0, state: WalkerState.KnockedDown, look: 3 },
       // The server adds a waiting passenger at every free passenger order, with ids of their own.
-      { id: 1001, x: -30, z: 54.8, heading: 0, state: WalkerState.WaitingForTaxi, look: 4 },
+      { id: 1001, x: p1.x, z: p1.z, heading: 0, state: WalkerState.WaitingForTaxi, look: 4 },
+      { id: 1003, x: p3.x, z: p3.z, heading: Math.PI, state: WalkerState.WaitingForTaxi, look: 1 },
       {
-        id: 1003,
-        x: 6.8,
-        z: 22,
-        heading: -Math.PI / 2,
-        state: WalkerState.WaitingForTaxi,
-        look: 1,
+        id: 6,
+        x: mid(0, 1),
+        z: roads[3] - walk,
+        heading: Math.PI,
+        state: WalkerState.Standing,
+        look: 5,
       },
-      { id: 6, x: -34, z: 40.6, heading: Math.PI, state: WalkerState.Standing, look: 5 },
     ];
     return { traffic, walkers, orders: this.orders };
   }
@@ -179,19 +207,29 @@ export class SoloMock {
   }
 }
 
-/** A point `distance` along the right-hand lane around the block between the roads 0 and 48 (both axes). */
-function loop(distance: number): { x: number; z: number; heading: number } {
-  const side = 42;
-  const d = ((distance % (side * 4)) + side * 4) % (side * 4);
-  const along = d % side;
-  switch (Math.floor(d / side)) {
-    case 0:
-      return { x: 3 + along, z: 3, heading: Math.PI / 2 };
-    case 1:
-      return { x: 45, z: 3 + along, heading: Math.PI };
-    case 2:
-      return { x: 45 - along, z: 45, heading: -Math.PI / 2 };
-    default:
-      return { x: 3, z: 45 - along, heading: 0 };
-  }
+/**
+ * The right-hand lane round the block between the road axes `bx`, `bx + 1` (x) and `bz`,
+ * `bz + 1` (z), clockwise seen from above: east on its north road, south on its east road…
+ */
+function blockLoop(bx: number, bz: number) {
+  const west = roads[bx] + lane;
+  const east = roads[bx + 1] - lane;
+  const north = roads[bz] + lane;
+  const south = roads[bz + 1] - lane;
+  const width = east - west;
+  const depth = south - north;
+  const length = (width + depth) * 2;
+  return {
+    length,
+    at(distance: number): { x: number; z: number; heading: number } {
+      let d = ((distance % length) + length) % length;
+      if (d < width) return { x: west + d, z: north, heading: Math.PI / 2 };
+      d -= width;
+      if (d < depth) return { x: east, z: north + d, heading: Math.PI };
+      d -= depth;
+      if (d < width) return { x: east - d, z: south, heading: -Math.PI / 2 };
+      d -= width;
+      return { x: west, z: south - d, heading: 0 };
+    },
+  };
 }

@@ -14,6 +14,30 @@ export interface NoticeContext {
   tipped?: boolean;
 }
 
+/** The HUD icon (hud/sprites/icons.png) a notice is shown with. */
+export function noticeIcon(kind: CityNoticeKind): string {
+  switch (kind) {
+    case CityNoticeKind.Delivered:
+    case CityNoticeKind.DeliveredLate:
+    case CityNoticeKind.Bought:
+    case CityNoticeKind.NotEnoughMoney:
+      return 'coins';
+    case CityNoticeKind.Crash:
+    case CityNoticeKind.PedestrianFine:
+      return 'crash';
+    case CityNoticeKind.Wrecked:
+    case CityNoticeKind.NotInGarage:
+      return 'garage';
+    case CityNoticeKind.Repaired:
+    case CityNoticeKind.FreeRepair:
+      return 'wrench';
+    case CityNoticeKind.OrderTaken:
+      return 'flag';
+    default:
+      return 'taxi';
+  }
+}
+
 /** The words for one of the server's notices; null for a kind this page does not know. */
 export function toastFor(notice: CityNotice, context: NoticeContext = {}): Toast | null {
   const { kind, amount, arg } = notice;

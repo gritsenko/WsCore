@@ -1,5 +1,6 @@
 {
-  "handbrake": { "deceleration": 31, "turn": 3.2 },
+  "handbrake": { "deceleration": 12, "turn": 3.4 },
+  "grip": { "hold": 58, "slide": 20, "breakaway": 6, "handbrake": 7 },
   "coast": 8,
   "wreckedSpeed": 6,
   "damageSpeedLoss": 0.4,
@@ -19,7 +20,7 @@
     },
     {
       "id": 1,
-      "name": "Фургон «Груз»",
+      "name": "Фургон «Атлант»",
       "price": 800,
       "maxSpeed": 28,
       "reverseSpeed": 11,
@@ -32,7 +33,7 @@
     },
     {
       "id": 2,
-      "name": "Спорткар «Молния»",
+      "name": "Спорткар «Импульс»",
       "price": 3000,
       "maxSpeed": 38,
       "reverseSpeed": 14,

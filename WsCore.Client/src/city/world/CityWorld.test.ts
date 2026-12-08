@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { carRadius, mapCollision } from '../Driving';
 import { taxiMesh } from './CarModel';
 import { carPaint, carPaints } from './Paint';
-import { buildCity, cityMap } from './CityWorld';
+import { hiddenBehind } from '../Camera';
+import { bay, buildCity, cityMap, massing } from './CityWorld';
 
 describe('voxel city', () => {
   const started = performance.now();
@@ -21,9 +22,9 @@ describe('voxel city', () => {
   });
 
   it('puts the road below the sidewalk and the grass', () => {
-    expect(city.groundTop(0, 20)).toBe(0.25);
-    expect(city.groundTop(7.5, 20)).toBe(0.5);
-    expect(city.groundTop(60, 20)).toBe(0.5);
+    expect(city.groundTop(28, 0)).toBe(0.25); // a road
+    expect(city.groundTop(28 + 11.5, 0)).toBe(0.5); // its sidewalk
+    expect(city.groundTop(-56, -44)).toBe(0.5); // a yard inside a block
   });
 
   it('keeps every obstacle off the roads and the spawn bays clear', () => {
@@ -40,8 +41,8 @@ describe('voxel city', () => {
     }
     const collision = mapCollision(cityMap.limit, [...cityMap.buildings, ...cityMap.props]);
     const blocked = (x: number, z: number) => collision(x, z) > 0;
-    for (let bay = 0; bay < 16; bay++) {
-      expect(blocked(-39 + (bay % 8) * 5, 45 + Math.floor(bay / 8) * 5)).toBe(false);
+    for (let index = 0; index < 16; index++) {
+      expect(blocked(bay(index).x, bay(index).z)).toBe(false);
     }
     // The middle of every road is free to drive along.
     for (const road of cityMap.roadCenters) {
@@ -52,8 +53,19 @@ describe('voxel city', () => {
     }
   });
 
-  it('keeps the buildings low enough to see the streets over them', () => {
-    for (const building of cityMap.buildings) expect(building.height).toBeLessThanOrEqual(9);
+  it('keeps every building from hiding more than the near half of the street north of it', () => {
+    const half = cityMap.roadWidth / 2;
+    for (const building of cityMap.buildings) {
+      const north = building.z - building.depth / 2;
+      const road = Math.max(...cityMap.roadCenters.filter(axis => axis < north));
+      const gap = north - (road + half);
+      for (const mass of massing(building)) {
+        const intoRoad = hiddenBehind(mass.height) - mass.north - gap;
+        expect(intoRoad, `${building.kind} at ${building.x}, ${building.z}`).toBeLessThanOrEqual(
+          half / 2
+        );
+      }
+    }
   });
 
   it('gives every one of the 16 cars its own paint, the same for everyone', () => {

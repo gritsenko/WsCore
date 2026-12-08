@@ -24,7 +24,11 @@ function drive(script: (t: number) => number, link: Link) {
     random = (random * 16807) % 2147483647;
     return (random / 2147483647) * jitter;
   };
-  const post = mapCollision(63, [{ x: 20, z: 0.6, width: 0.5, depth: 0.5 }]);
+  // A post the car grazes (it slides round it); with `serverOnly`, a barrier across the lane
+  // that stops the car — and only the server has it.
+  const post = link.serverOnly
+    ? mapCollision(63, [{ x: 20, z: 0, width: 0.5, depth: 8 }])
+    : mapCollision(63, [{ x: 20, z: 0.6, width: 0.5, depth: 0.5 }]);
   const pageCollision = link.serverOnly ? mapCollision(63, []) : post;
   const through = (at: number) => (stall && at >= stall[0] && at < stall[1] ? stall[1] + 1 : at);
   let lastSnapshot = 0;
@@ -106,13 +110,13 @@ describe('city driving over a slow link', () => {
     });
   }
 
-  it('puts the car where the server stopped it, once, when only the server hit the post', () => {
+  it('puts the car where the server stopped it, once, when only the server hit a barrier', () => {
     for (const [oneWay, jitter] of [
       [40, 10],
       [150, 60],
     ]) {
       const run = drive(t => (t < 3 ? DriveKey.Forward : 0), { oneWay, jitter, serverOnly: true });
-      // The server's car stands at the post; the page's ends there too, after one correction.
+      // The server's car stands at the barrier; the page's ends there too, after one correction.
       expect(run.server.x).toBeLessThan(19);
       expect(Math.hypot(run.pose.x - run.server.x, run.pose.z - run.server.z)).toBeLessThan(0.3);
       expect(run.bigJumps, run.trace.join('\n')).toBeLessThanOrEqual(1);

@@ -28,144 +28,155 @@ export function damageStep(damage: number | undefined): 0 | 1 | 2 {
   return percent >= 70 ? 2 : percent >= 35 ? 1 : 0;
 }
 
-/** Four tyres sticking out of the body, with a lighter hub; `zs` are the axles' first voxels. */
-function wheels(model: VoxelModel, zs: readonly number[], height = 2): void {
-  const W = model.sx;
-  for (const z of zs) {
-    for (const x of [0, W - 1]) {
-      model.box(x, 0, z, x, height, z + 2, M.Tire);
-      model.set(x, 1, z + 1, M.Rim);
-    }
-    model.box(1, 0, z, W - 2, 0, z + 2, M.Tire);
-  }
-}
-
-function lights(model: VoxelModel, y: number): void {
-  const W = model.sx;
-  const L = model.sz;
-  for (const x of [1, W - 2]) {
-    model.set(x, y, 0, M.Headlight);
-    model.set(x, y, L - 1, M.Taillight);
-  }
-}
-
 /**
- * A taxi, 9 × 8 × 17 voxels (2.25 × 4.25 world units). Its nose points to -z, the way a
- * car with heading 0 drives.
+ * Retro-futurist cars, as the 1980s drew the future: flat panels and wedges, skirts over the
+ * rear wheels, light bars across the whole nose and tail, a neon strip along the sills.
+ * Every car is 9 voxels wide (2.25 world units); its nose points to −z, the way a car with
+ * heading 0 drives.
  */
+
+/** A pair of tyres across the car at `z` (3 long); `skirt` hides all but their bottom. */
+function axle(model: VoxelModel, z: number, skirt = false): void {
+  const W = model.sx;
+  for (const x of [0, W - 1]) {
+    model.box(x, 0, z, x, skirt ? 1 : 2, z + 2, M.Tire);
+    if (!skirt) model.set(x, 1, z + 1, M.Rim);
+  }
+  model.box(1, 0, z, W - 2, 0, z + 2, M.Tire);
+}
+
+/** The chassis: a dark sill with a neon strip along both sides, between the wheels. */
+function chassis(
+  model: VoxelModel,
+  from: number,
+  to: number,
+  glowFrom: number,
+  glowTo: number
+): void {
+  const W = model.sx;
+  model.box(1, 1, from, W - 2, 1, to, M.CarTrim);
+  for (const x of [0, W - 1]) model.box(x, 1, glowFrom, x, 1, glowTo, M.CarLightStrip);
+}
+
+/** A light bar across the nose (headlights) or the tail at layer `y`. */
+function lightBar(model: VoxelModel, y: number, z: number, material: M, inset = 1): void {
+  model.box(inset, y, z, model.sx - 1 - inset, y, z, material);
+}
+
+/** The taxi «Шашка», 9 × 9 × 18: a chunky wedge sedan, checkers, a roof sign. */
 export function taxiModel(): VoxelModel {
   const W = 9;
-  const L = 17;
-  const model = new VoxelModel(W, 8, L);
-  // Chassis and lower body.
-  model.box(1, 1, 1, W - 2, 1, L - 2, M.CarTrim);
+  const L = 18;
+  const model = new VoxelModel(W, 9, L);
+  axle(model, 2);
+  axle(model, L - 6, true);
+  chassis(model, 1, L - 2, 5, L - 7);
+  // The lower body; skirts over the rear wheels.
   model.box(0, 2, 1, W - 1, 3, L - 2, M.CarBody);
   model.box(1, 2, 0, W - 2, 3, 0, M.CarBody);
   model.box(1, 2, L - 1, W - 2, 3, L - 1, M.CarBody);
-  // Bumpers, lights.
-  model.box(1, 1, 0, W - 2, 1, 0, M.CarTrim);
-  model.box(1, 1, L - 1, W - 2, 1, L - 1, M.CarTrim);
-  lights(model, 3);
-  // The checker stripe along both sides.
-  for (let z = 2; z < L - 2; z++) {
+  for (const x of [0, W - 1]) model.box(x, 1, L - 7, x, 1, L - 3, M.CarBody);
+  lightBar(model, 3, 0, M.Headlight);
+  lightBar(model, 3, L - 1, M.Taillight);
+  model.box(1, 2, 0, W - 2, 2, 0, M.CarTrim);
+  model.box(1, 2, L - 1, W - 2, 2, L - 1, M.CarTrim);
+  // The checker band along both sides.
+  for (let z = 1; z < L - 1; z++) {
     for (const x of [0, W - 1]) model.set(x, 3, z, z % 2 ? M.CheckerBlack : M.Checker);
   }
-  wheels(model, [3, L - 5]);
-  // Hood, cabin, trunk.
-  model.box(1, 4, 1, W - 2, 4, 4, M.CarBody);
-  model.box(1, 4, 12, W - 2, 4, L - 2, M.CarBody);
-  model.box(1, 4, 5, W - 2, 5, 11, M.CarGlass);
-  model.box(2, 4, 6, W - 3, 5, 10, M.CarBodyDark);
-  for (const x of [1, W - 2]) model.box(x, 4, 8, x, 5, 8, M.CarBody);
-  model.box(1, 6, 6, W - 2, 6, 11, M.CarBody);
-  // The roof sign.
-  model.box(3, 7, 8, W - 4, 7, 9, M.TaxiSign);
+  // The wedge: a long flat hood, stepped up to the cabin.
+  model.box(1, 4, 1, W - 2, 4, 5, M.CarBody);
+  model.box(1, 4, 6, W - 2, 6, 12, M.CarGlass);
+  model.box(2, 4, 7, W - 3, 5, 11, M.CarBodyDark);
+  model.box(1, 6, 6, W - 2, 6, 6, M.CarBody); // the windscreen's top edge
+  for (const x of [1, W - 2]) model.box(x, 4, 9, x, 6, 9, M.CarBody);
+  model.box(1, 7, 7, W - 2, 7, 12, M.CarBody);
+  // The deck and two little fins.
+  model.box(1, 4, 13, W - 2, 4, L - 2, M.CarBody);
+  for (const x of [1, W - 2]) model.box(x, 5, L - 4, x, 5, L - 2, M.CarBodyDark);
+  // The roof sign: a slanted light box.
+  model.box(2, 8, 9, W - 3, 8, 10, M.TaxiSign);
+  model.set(4, 8, 8, M.TaxiSign);
   return model;
 }
 
-/** A delivery van, 9 × 11 × 18: a short sloped nose and a tall box with a roof rack rail. */
+/** The van «Атлант», 9 × 11 × 18: a cab-over box with ribbed sides and an amber beacon. */
 export function vanModel(): VoxelModel {
   const W = 9;
   const L = 18;
   const model = new VoxelModel(W, 11, L);
-  model.box(1, 1, 1, W - 2, 1, L - 2, M.CarTrim);
-  model.box(1, 1, 0, W - 2, 1, 0, M.CarTrim);
-  model.box(1, 1, L - 1, W - 2, 1, L - 1, M.CarTrim);
-  // The body: full height from the cab back, a low nose in front.
-  model.box(0, 2, 1, W - 1, 4, L - 2, M.CarBody);
-  model.box(1, 2, 0, W - 2, 3, 0, M.CarBody);
-  model.box(1, 2, L - 1, W - 2, 4, L - 1, M.CarBody);
-  lights(model, 3);
-  wheels(model, [3, L - 6]);
-  // Cab: windscreen and side windows, then the cargo box.
-  model.box(0, 5, 3, W - 1, 8, L - 2, M.CarBody);
-  model.box(1, 5, L - 1, W - 2, 8, L - 1, M.CarBody);
-  model.box(1, 5, 2, W - 2, 7, 2, M.CarGlass);
-  model.box(1, 8, 3, W - 2, 8, 3, M.CarBody);
-  for (const x of [0, W - 1]) model.box(x, 6, 3, x, 7, 5, M.CarGlass);
-  // A darker band along the box, the rear doors' window and seam.
-  for (const x of [0, W - 1]) model.box(x, 5, 8, x, 5, L - 3, M.CarBodyDark);
-  model.box(2, 6, L - 1, W - 3, 7, L - 1, M.CarGlass);
-  model.box(4, 2, L - 1, 4, 5, L - 1, M.CarBodyDark);
-  // The roof: a rim, lower in the middle.
-  model.box(1, 9, 4, W - 2, 9, L - 2, M.CarBody);
-  model.box(2, 9, 7, W - 3, 9, L - 3, M.CarBodyDark);
-  model.box(1, 10, 7, 1, 10, L - 3, M.CarTrim);
-  model.box(W - 2, 10, 7, W - 2, 10, L - 3, M.CarTrim);
+  axle(model, 2);
+  axle(model, L - 6);
+  chassis(model, 0, L - 1, 5, L - 7);
+  // The body runs the whole length: the cab is over the front wheels.
+  model.box(0, 2, 0, W - 1, 8, L - 1, M.CarBody);
+  // Ribs along the cargo box.
+  for (let z = 6; z < L - 1; z += 3)
+    for (const x of [0, W - 1]) model.box(x, 3, z, x, 8, z, M.CarBodyDark);
+  // The cab: a tall flat windscreen, side windows, a dark band under them.
+  model.box(1, 5, 0, W - 2, 7, 0, M.CarGlass);
+  for (const x of [0, W - 1]) model.box(x, 5, 1, x, 7, 3, M.CarGlass);
+  model.box(0, 4, 0, W - 1, 4, 4, M.CarBodyDark);
+  lightBar(model, 3, 0, M.Headlight);
+  model.box(1, 2, 0, W - 2, 2, 0, M.CarTrim);
+  lightBar(model, 3, L - 1, M.Taillight);
+  model.box(4, 2, L - 1, 4, 8, L - 1, M.CarTrim); // the rear doors' seam
+  // The roof: a raised rim and a beacon over the cab.
+  model.box(1, 9, 1, W - 2, 9, L - 2, M.CarBodyDark);
+  model.box(3, 10, 2, W - 4, 10, 3, M.NeonAmber);
   return model;
 }
 
-/** A sports car, 9 × 6 × 17: low and wedge-shaped, a small cabin set back, a rear spoiler. */
+/** The sports car «Импульс», 9 × 6 × 17: a low knife-edge wedge, a bubble canopy, fins. */
 export function sportsModel(): VoxelModel {
   const W = 9;
   const L = 17;
   const model = new VoxelModel(W, 6, L);
-  model.box(1, 1, 0, W - 2, 1, L - 1, M.CarTrim);
-  model.box(0, 1, 1, W - 1, 2, L - 2, M.CarBody);
-  model.box(1, 2, 0, W - 2, 2, 0, M.CarBody);
-  model.box(1, 2, L - 1, W - 2, 2, L - 1, M.CarBody);
-  lights(model, 2);
-  model.box(3, 2, L - 1, W - 4, 2, L - 1, M.Taillight);
-  wheels(model, [2, L - 5], 2);
-  // The wedge: the body rises a layer behind the nose.
-  model.box(1, 3, 4, W - 2, 3, L - 2, M.CarBody);
-  model.box(0, 3, 9, W - 1, 3, L - 2, M.CarBody);
-  // A racing stripe down the middle.
-  model.box(4, 2, 0, 4, 2, 3, M.Checker);
-  model.box(4, 3, 4, 4, 3, 6, M.Checker);
-  model.box(4, 3, 13, 4, 3, L - 2, M.Checker);
-  // Side intakes.
-  for (const x of [0, W - 1]) model.box(x, 2, 9, x, 2, 10, M.Spoiler);
-  // The cabin: a low glasshouse.
-  model.box(1, 4, 7, W - 2, 4, 11, M.CarGlass);
-  model.box(2, 4, 8, W - 3, 4, 10, M.CarBodyDark);
-  model.box(2, 5, 8, W - 3, 5, 10, M.CarBody);
-  // The spoiler on two posts.
-  for (const x of [1, W - 2]) model.set(x, 4, L - 2, M.Spoiler);
-  model.box(0, 5, L - 2, W - 1, 5, L - 1, M.Spoiler);
+  axle(model, 2, true);
+  axle(model, L - 5, true);
+  chassis(model, 0, L - 1, 1, L - 2);
+  // The wedge: a sharp low nose rising towards the tail; skirts over every wheel.
+  model.box(0, 2, 1, W - 1, 2, L - 2, M.CarBody);
+  model.box(1, 2, 0, W - 2, 2, 0, M.CarTrim);
+  model.box(1, 2, L - 1, W - 2, 2, L - 1, M.Taillight);
+  model.box(1, 3, 3, W - 2, 3, L - 1, M.CarBody);
+  model.box(0, 3, 8, W - 1, 3, L - 2, M.CarBody);
+  // Headlights: two slits in the nose.
+  for (const x of [1, 2, W - 3, W - 2]) model.set(x, 2, 0, M.Headlight);
+  // A stripe down the middle.
+  model.box(4, 2, 0, 4, 2, 2, M.Checker);
+  model.box(4, 3, 3, 4, 3, 5, M.Checker);
+  // The canopy: a glass bubble set back.
+  model.box(2, 4, 6, W - 3, 4, 11, M.CarGlass);
+  model.box(3, 5, 7, W - 4, 5, 10, M.CarGlass);
+  model.box(3, 4, 8, W - 4, 4, 10, M.CarBodyDark);
+  // Fins at the tail with a light strip between.
+  for (const x of [0, W - 1]) model.box(x, 4, L - 4, x, 5, L - 1, M.Spoiler);
+  model.box(1, 4, L - 1, W - 2, 4, L - 1, M.CarLightStrip);
   return model;
 }
 
-/** A plain hatchback for traffic, 9 × 7 × 15. */
+/** A traffic car, 9 × 7 × 15: an angular hatchback in a muted paint. */
 export function civilianModel(): VoxelModel {
   const W = 9;
   const L = 15;
   const model = new VoxelModel(W, 7, L);
+  axle(model, 2);
+  axle(model, L - 5, true);
   model.box(1, 1, 1, W - 2, 1, L - 2, M.CarTrim);
-  model.box(1, 1, 0, W - 2, 1, 0, M.CarTrim);
-  model.box(1, 1, L - 1, W - 2, 1, L - 1, M.CarTrim);
   model.box(0, 2, 1, W - 1, 3, L - 2, M.CarBody);
   model.box(1, 2, 0, W - 2, 3, 0, M.CarBody);
   model.box(1, 2, L - 1, W - 2, 3, L - 1, M.CarBody);
-  lights(model, 3);
+  for (const x of [0, W - 1]) model.box(x, 1, L - 5, x, 1, L - 3, M.CarBody);
+  lightBar(model, 3, 0, M.Headlight, 2);
+  lightBar(model, 3, L - 1, M.Taillight);
   for (const x of [0, W - 1]) model.box(x, 2, 2, x, 2, L - 3, M.CarBodyDark);
-  wheels(model, [2, L - 5]);
+  // A flat hood and a cabin running back to a cut-off tail.
   model.box(1, 4, 1, W - 2, 4, 3, M.CarBody);
-  // The cabin runs to the tail: a hatchback.
-  model.box(1, 4, 4, W - 2, 5, L - 2, M.CarGlass);
-  model.box(2, 4, 5, W - 3, 5, L - 3, M.CarBodyDark);
+  model.box(1, 4, 4, W - 2, 5, L - 3, M.CarGlass);
+  model.box(2, 4, 5, W - 3, 5, L - 4, M.CarBodyDark);
   for (const x of [1, W - 2]) model.box(x, 4, 8, x, 5, 8, M.CarBody);
-  model.box(1, 4, L - 2, W - 2, 4, L - 2, M.CarBody);
+  model.box(1, 4, L - 2, W - 2, 5, L - 2, M.CarBody);
   model.box(1, 6, 5, W - 2, 6, L - 3, M.CarBody);
   return model;
 }
@@ -207,6 +218,8 @@ export function batter(model: VoxelModel, step: 1 | 2): void {
             model.set(x, y, z, M.CarBodyDark);
         } else if (material === M.CarGlass) {
           if (h < cracked) model.set(x, y, z, M.CarGlassCracked);
+        } else if (material === M.CarLightStrip) {
+          if (h < (step === 2 ? 0.8 : 0.3)) model.set(x, y, z, M.LampDead);
         } else if (material === M.Headlight || material === M.Taillight) {
           if (step === 2 ? h < 0.75 : x < model.sx / 2 && z === 0) model.set(x, y, z, M.LampDead);
         } else if (material === M.TaxiSign) {

@@ -124,7 +124,7 @@ public static class CityWire
     /// <summary>
     /// The city now: u8 1, f64 serverTimeMs,
     /// u8 drivers × [u32 id, u8 color, u8 model, u8 damage, u8 cargo, f32 x, f32 z, f32 heading,
-    /// f32 speed, u8 n + name UTF-8],
+    /// f32 speed, f32 slip, u8 n + name UTF-8],
     /// u8 traffic × [u16 id, f32 x, f32 z, u16 heading, f32 speed, u8 color, u8 ghost],
     /// u8 walkers × [u16 id, f32 x, f32 z, u16 heading, u8 state, u8 look],
     /// u8 orders × [u32 id, u8 kind, f32 x, f32 z, i32 reward].
@@ -151,6 +151,7 @@ public static class CityWire
             w.F32(driver.Z);
             w.F32(driver.Heading);
             w.F32(driver.Speed);
+            w.F32(driver.Slip);
             w.Name(nameOf(driver.ClientId));
         }
 

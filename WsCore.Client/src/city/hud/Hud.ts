@@ -1,9 +1,11 @@
 import { CargoKind, CityAction, type CityNotice, type CityProfile } from '../net/Wire';
-import type { EdgeArrow, Rect } from './Arrow';
-import { el, setFlag, setHidden, setText } from './Dom';
-import { money, orderClock, streakBonus, countdown } from './Format';
+import { arrowDirections, arrowRows, type RingArrow } from './Arrow';
+import { drawPixels } from './CityArt';
+import { fill, litSegments, segments, setFlag, setHidden, setText } from './Dom';
+import { credit, money, orderClock, streakBonus, countdown } from './Format';
 import { GaragePanel } from './GaragePanel';
-import { toastFor, type NoticeContext } from './Notices';
+import { noticeIcon, toastFor, type NoticeContext } from './Notices';
+import { passenger } from './Streets';
 import { Toasts } from './Toasts';
 
 export interface HudActions {
@@ -21,74 +23,87 @@ export interface HudFrame {
   driving: boolean;
   /** Whole percent. */
   damage: number;
-  /** The own car's colour. */
-  paint: number;
   /** The car stands on the garage pad. */
   atGarage: boolean;
 }
 
-const cargoName = (kind: CargoKind) => (kind === CargoKind.Parcel ? 'Посылка' : 'Пассажир');
+/** The arrow's colours: green to the own destination, amber to a free order. */
+const arrowPalettes = {
+  own: { f: '#7dff8a', s: '#3fbf5a', o: '#120c08' },
+  order: { f: '#ffd45a', s: '#d6912a', o: '#120c08' },
+};
+
+/** How far from the arrow its distance label sits, towards the car, in HUD units. */
+const labelOffset = 34;
+
+/** Segments in the order's time bar. */
+const orderSegments = 16;
+
+/** Where the order's destination is, in words (the page names the streets). */
+export type PlaceName = (x: number, z: number) => string;
 
 /**
- * Everything drawn over the game as DOM: money, the order, damage, the arrow to the target,
- * messages and the garage. Panels let clicks through; only buttons take them.
+ * Everything drawn over the game as DOM: the order panel (money, the passenger, where to,
+ * the clock), the gauges (speed, the map, damage), the arrow to the target, messages and the
+ * garage. Panels let clicks through; only buttons take them.
  */
 export class Hud {
-  private readonly columns = [...document.querySelectorAll<HTMLElement>('.column, .gauges')];
   private readonly moneyOut = document.querySelector<HTMLElement>('#money')!;
   private readonly order = document.querySelector<HTMLElement>('#order')!;
+  private readonly orderIcon = document.querySelector<HTMLElement>('#order-icon')!;
+  private readonly orderTitle = document.querySelector<HTMLElement>('#order-title')!;
+  private readonly trip = document.querySelector<HTMLElement>('#order-trip')!;
+  private readonly face = document.querySelector<HTMLElement>('#order-face')!;
+  private readonly whoLabel = document.querySelector<HTMLElement>('#order-who-label')!;
+  private readonly who = document.querySelector<HTMLElement>('#order-who')!;
+  private readonly where = document.querySelector<HTMLElement>('#order-where')!;
+  private readonly clockLabel = document.querySelector<HTMLElement>('#order-clock-label')!;
+  private readonly clockOut = document.querySelector<HTMLElement>('#order-time')!;
+  private readonly note = document.querySelector<HTMLElement>('#order-note')!;
+  private readonly stats = document.querySelector<HTMLElement>('#order-stats')!;
+  private readonly bar = document.querySelector<HTMLElement>('#order-bar')!;
+  private readonly barSegments = segments(this.bar, orderSegments);
+  private readonly actions = document.querySelector<HTMLElement>('#order-actions')!;
   private readonly damage = document.querySelector<HTMLElement>('#damage')!;
-  private readonly damageFill = this.damage.querySelector<HTMLElement>('i > b')!;
+  private readonly damageBar = segments(this.damage.querySelector<HTMLElement>('.bar')!, 10);
   private readonly damageOut = this.damage.querySelector<HTMLElement>('output')!;
   private readonly arrow = document.querySelector<HTMLElement>('#arrow')!;
-  private readonly arrowTip = this.arrow.querySelector<HTMLElement>('i')!;
+  private readonly arrowPicture = this.arrow.querySelector<HTMLCanvasElement>('canvas')!;
+  /** What the arrow's picture shows now: its direction and colour. */
+  private arrowDrawn = '';
   private readonly arrowText = this.arrow.querySelector<HTMLElement>('span')!;
   private readonly wrecked = document.querySelector<HTMLElement>('#wrecked')!;
   private readonly toasts = new Toasts(document.querySelector<HTMLElement>('#toasts')!);
   private readonly garage: GaragePanel;
-  private readonly orderIcon = el('i', 'order-icon');
-  private readonly orderTitle = el('strong');
-  private readonly orderPay = el('output', 'order-pay');
-  private readonly orderBar = el('div', 'order-bar');
-  private readonly orderBarFill = el('b');
-  private readonly orderBarTip = el('u');
-  private readonly orderTime = el('span', 'order-time');
-  private readonly orderNote = el('p', 'order-note');
-  private readonly orderCancel = el('button', 'order-cancel', 'Отменить заказ');
   private profile: CityProfile | null = null;
   /** The garage was closed by hand: stays closed until the car leaves the pad or moves. */
   private dismissed = false;
   private shownDamage = -1;
+  private shownOrder = -1;
 
   constructor(
     private readonly root: HTMLElement,
-    private readonly actions: HudActions
+    hudActions: HudActions,
+    private readonly placeName: PlaceName
   ) {
-    const head = el('div', 'order-head');
-    head.append(this.orderIcon, this.orderTitle, this.orderPay);
-    const timer = el('div', 'order-timer');
-    this.orderBar.append(this.orderBarTip, this.orderBarFill);
-    timer.append(this.orderBar, this.orderTime);
-    this.orderCancel.type = 'button';
-    this.orderCancel.addEventListener('click', () => {
-      actions.act(CityAction.CancelOrder, 0);
-      actions.focusGame();
+    document.querySelector('#order-cancel')!.addEventListener('click', () => {
+      hudActions.act(CityAction.CancelOrder, 0);
+      hudActions.focusGame();
     });
-    this.order.append(head, timer, this.orderNote, this.orderCancel);
 
     const garage = document.querySelector<HTMLElement>('#garage')!;
     // A click anywhere on the panel would take the keyboard from the game: give it back.
-    garage.addEventListener('click', () => actions.focusGame());
+    garage.addEventListener('click', () => hudActions.focusGame());
     this.garage = new GaragePanel(
       garage,
       (action, arg) => {
-        actions.act(action, arg);
-        actions.focusGame();
+        hudActions.act(action, arg);
+        hudActions.focusGame();
       },
       () => {
         this.dismissed = true;
         this.showGarage(false);
-        actions.focusGame();
+        hudActions.focusGame();
       }
     );
   }
@@ -98,27 +113,13 @@ export class Hud {
     return this.garage.isOpen;
   }
 
-  /** Where the corner panels are (a little padded): the arrow keeps off them. */
-  panels(): Rect[] {
-    const pad = 18;
-    return this.columns.map(column => {
-      const box = column.getBoundingClientRect();
-      return {
-        left: box.left - pad,
-        top: box.top - pad,
-        right: box.right + pad,
-        bottom: box.bottom + pad + 14, // the distance label hangs below the arrow
-      };
-    });
-  }
-
   setProfile(profile: CityProfile | null): void {
     this.profile = profile;
   }
 
   notice(notice: CityNotice, context?: NoticeContext): void {
     const toast = toastFor(notice, context);
-    if (toast) this.toasts.show(toast);
+    if (toast) this.toasts.show(toast, noticeIcon(notice.kind));
   }
 
   private showGarage(open: boolean): void {
@@ -130,12 +131,21 @@ export class Hud {
   /**
    * @param target where the arrow is and how far the target is, or null for no arrow
    */
-  setArrow(target: (EdgeArrow & { distance: number; own: boolean }) | null): void {
+  setArrow(target: (RingArrow & { distance: number; own: boolean }) | null): void {
     const show = target !== null && !target.inside;
     setHidden(this.arrow, !show);
     if (!show || !target) return;
     this.arrow.style.transform = `translate(${Math.round(target.x)}px, ${Math.round(target.y)}px)`;
-    this.arrowTip.style.transform = `rotate(${target.angle.toFixed(3)}rad)`;
+    const direction = Math.round(target.angle / ((Math.PI * 2) / arrowDirections));
+    const drawn = `${direction}:${target.own}`;
+    if (drawn !== this.arrowDrawn) {
+      this.arrowDrawn = drawn;
+      const palette = target.own ? arrowPalettes.own : arrowPalettes.order;
+      drawPixels(this.arrowPicture, arrowRows(target.angle), palette);
+    }
+    // The label sits on the ring's inner side, towards the car: never on the arrow's tip.
+    this.arrowText.style.setProperty('--lx', (-Math.cos(target.angle) * labelOffset).toFixed(1));
+    this.arrowText.style.setProperty('--ly', (-Math.sin(target.angle) * labelOffset).toFixed(1));
     setText(this.arrowText, `${Math.round(target.distance)} м`);
     setFlag(this.arrow, 'own', target.own ? '' : null);
   }
@@ -144,14 +154,14 @@ export class Hud {
     const profile = this.profile;
     const { driving } = frame;
     this.toasts.update(frame.now);
-    setText(this.moneyOut, profile ? money(profile.money) : '— ₽');
+    setText(this.moneyOut, profile ? money(profile.money) : `—\u00a0${credit}`);
 
     // Damage.
     setHidden(this.damage, !driving);
     if (driving && frame.damage !== this.shownDamage) {
       this.shownDamage = frame.damage;
-      this.damageFill.style.width = `${frame.damage}%`;
-      setText(this.damageOut, `${frame.damage}%`);
+      fill(this.damageBar, litSegments(frame.damage / 100, 10));
+      setText(this.damageOut, `${frame.damage}\u00a0%`);
       setFlag(
         this.damage,
         'level',
@@ -162,48 +172,66 @@ export class Hud {
     setHidden(this.wrecked, !(driving && frame.damage >= 100) || garage);
 
     // The order.
-    setHidden(this.order, !driving || !profile);
-    if (driving && profile) this.drawOrder(profile, frame.serverNow);
+    this.drawOrder(driving ? profile : null, frame.serverNow);
 
     // The garage opens by itself when the car stops on the pad.
     if (!garage) this.dismissed = false;
     this.showGarage(garage && !this.dismissed);
-    if (this.garage.isOpen && profile) this.garage.render(profile, frame.paint);
+    if (this.garage.isOpen && profile) this.garage.render(profile);
   }
 
-  private drawOrder(profile: CityProfile, serverNow: number): void {
-    const carrying = profile.orderId !== 0;
-    setFlag(this.order, 'state', carrying ? 'carrying' : 'free');
-    setHidden(this.orderBar.parentElement!, !carrying);
-    setHidden(this.orderCancel, !carrying);
-    setHidden(this.orderPay, !carrying);
-    const streak =
-      profile.streak > 0 ? `Серия ${profile.streak} · +${streakBonus(profile.streak)} %` : '';
-    if (!carrying) {
-      setFlag(this.orderIcon, 'kind', null);
-      const wait = profile.cooldownUntilMs - serverNow;
-      setText(this.orderTitle, wait > 0 ? `Новый заказ через ${countdown(wait)}` : 'Свободен');
-      setText(
-        this.orderNote,
-        [wait > 0 ? '' : 'Остановитесь у метки заказа', streak].filter(Boolean).join(' · ')
-      );
+  private drawOrder(profile: CityProfile | null, serverNow: number): void {
+    const carrying = profile !== null && profile.orderId !== 0;
+    setFlag(this.order, 'state', carrying ? 'carrying' : profile ? 'free' : null);
+    setHidden(this.trip, !carrying);
+    setHidden(this.bar, !carrying);
+    setHidden(this.actions, !carrying);
+    if (!profile) {
+      setFlag(this.orderIcon, 'icon', 'taxi');
+      setText(this.orderTitle, 'Такси');
+      setText(this.note, '');
+      setText(this.stats, '');
       return;
     }
-    setFlag(this.orderIcon, 'kind', profile.orderKind === CargoKind.Parcel ? 'parcel' : 'person');
-    setText(this.orderTitle, cargoName(profile.orderKind));
-    setText(this.orderPay, money(profile.orderReward));
+    const streak = profile.streak > 0 ? profile.streak : 0;
+    const bonus = streakBonus(streak);
+    if (!carrying) {
+      setFlag(this.orderIcon, 'icon', 'taxi');
+      const wait = profile.cooldownUntilMs - serverNow;
+      setText(this.orderTitle, wait > 0 ? `Новый заказ через ${countdown(wait)}` : 'Свободен');
+      setText(this.note, wait > 0 ? '' : 'Остановитесь у метки заказа — пассажир или посылка');
+      setText(this.stats, streak > 0 ? `Серия: ${streak} | Бонус: +${bonus}\u00a0%` : '');
+      return;
+    }
+    const parcel = profile.orderKind === CargoKind.Parcel;
+    if (profile.orderId !== this.shownOrder) {
+      this.shownOrder = profile.orderId;
+      const rider = passenger(profile.orderId);
+      setFlag(this.orderIcon, 'icon', parcel ? 'parcel' : 'passenger');
+      setText(this.orderTitle, parcel ? 'Доставка' : 'Поездка');
+      setText(this.whoLabel, parcel ? 'Груз:' : 'Пассажир:');
+      setText(this.who, parcel ? 'посылка' : rider.name);
+      setFlag(this.face, 'portrait', parcel ? null : String(rider.portrait));
+      setFlag(this.face, 'icon', parcel ? 'parcel' : null);
+      setText(this.where, this.placeName(profile.orderX, profile.orderZ));
+    }
     const clock = orderClock(serverNow, profile.orderTipMs, profile.orderDeadlineMs);
     setFlag(this.order, 'clock', clock.phase);
-    this.orderBarFill.style.width = `${(clock.left * 100).toFixed(1)}%`;
-    this.orderBarTip.style.width = `${(clock.tipEdge * 100).toFixed(1)}%`;
+    fill(this.barSegments, litSegments(clock.left, orderSegments));
     setText(
-      this.orderTime,
-      clock.phase === 'tip'
-        ? `чаевые ${clock.text}`
-        : clock.phase === 'late'
-          ? 'опоздание'
-          : clock.text
+      this.clockLabel,
+      clock.phase === 'tip' ? 'Чаевые:' : clock.phase === 'late' ? 'Опоздание' : 'Время:'
     );
-    setText(this.orderNote, [`Качество ${profile.quality} %`, streak].filter(Boolean).join(' · '));
+    setText(this.clockOut, clock.phase === 'late' ? '−50 %' : clock.text);
+    setText(
+      this.note,
+      `Оплата ${money(profile.orderReward)}${clock.phase === 'tip' ? ' + чаевые' : ''}`
+    );
+    setText(
+      this.stats,
+      [`Качество: ${profile.quality}\u00a0%`, `Серия: ${streak}`, `Бонус: +${bonus}\u00a0%`].join(
+        ' | '
+      )
+    );
   }
 }

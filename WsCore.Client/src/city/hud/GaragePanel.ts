@@ -1,29 +1,49 @@
 import { CityAction, type CityProfile } from '../net/Wire';
 import { carSpecs } from '../Driving';
-import { carModel, playerLook } from '../world/CarModel';
-import { cityPalette } from '../world/Materials';
-import { drawSideView } from './CarSprite';
-import { el, setFlag, setHidden, setText } from './Dom';
+import { el, fill, litSegments, segments, setFlag, setHidden, setText } from './Dom';
 import { money } from './Format';
 import { carOffer, carPerk, carStats, repairOffer } from './GarageRules';
 
+/** Segments in a stat bar. */
+const statSegments = 10;
+
 interface Card {
   root: HTMLElement;
-  sprite: HTMLCanvasElement;
   damage: HTMLElement;
   action: HTMLButtonElement;
+  actionIcon: HTMLElement;
+  actionText: HTMLElement;
 }
 
+/** A button with a pixel icon (hud/sprites/buttons.png) and its words. */
+function iconButton(
+  className: string,
+  icon: string,
+  text = ''
+): { button: HTMLButtonElement; icon: HTMLElement; text: HTMLElement } {
+  const button = el('button', className);
+  button.type = 'button';
+  const picture = el('i', 'bicon');
+  picture.dataset.bicon = icon;
+  const words = el('span', '', text);
+  button.append(picture, words);
+  return { button, icon: picture, text: words };
+}
+
+/** The button icon for what a car's card offers. */
+const offerIcon = { selected: 'check', select: 'go', buy: 'credit' } as const;
+
 /**
- * The garage: a card per car (its look in the driver's paint, four bars, what it earns more
- * on; buy / select) and the repair of the car driven. It only asks — the server decides and
- * answers with a new profile and a notice.
+ * The garage: a card per car (its picture, four bars of segments — green where it is the
+ * best of the cars, red where the worst — what it earns more on; buy / select) and the
+ * repair of the car driven. It only asks — the server decides and answers with a new
+ * profile and a notice.
  */
 export class GaragePanel {
   private readonly money: HTMLElement;
   private readonly repair: HTMLButtonElement;
+  private readonly repairText: HTMLElement;
   private readonly cards: Card[] = [];
-  private paint = -1;
   private open = false;
 
   constructor(
@@ -31,39 +51,43 @@ export class GaragePanel {
     act: (action: CityAction, arg: number) => void,
     onClose: () => void
   ) {
+    const tab = el('div', 'tab');
+    tab.append(el('span', '', 'Гараж'));
     const header = el('header', 'garage-head');
-    header.append(el('h2', '', 'Гараж'));
-    this.money = el('output', 'garage-money');
-    const close = el('button', 'garage-close', 'Поехали');
-    close.type = 'button';
+    const icon = el('i', 'icon');
+    icon.dataset.icon = 'garage';
+    header.append(icon, el('h2', '', 'Гараж и ремонт'));
+    this.money = el('output', 'garage-money well');
+    const { button: close } = iconButton('garage-close button good', 'go', 'Поехали');
     close.addEventListener('click', onClose);
     header.append(this.money, close);
 
     const list = el('div', 'garage-cars');
     for (const spec of carSpecs) {
-      const card = el('article', 'car-card');
-      const sprite = el('canvas', 'car-sprite');
-      sprite.setAttribute('aria-hidden', 'true');
+      const card = el('article', 'car-card well');
+      const picture = el('i', 'car-pic');
+      picture.dataset.car = String(spec.id);
+      picture.setAttribute('aria-hidden', 'true');
       const stats = el('dl', 'car-stats');
       for (const stat of carStats(spec)) {
         const row = el('div');
-        const bar = el('dd');
-        const fill = el('i');
-        fill.style.width = `${Math.round(stat.value * 100)}%`;
-        bar.append(fill);
+        const bar = segments(el('dd'), statSegments);
+        bar.dataset.tone = stat.tone;
+        fill(bar, litSegments(stat.value, statSegments));
+        bar.setAttribute('aria-label', `${Math.round(stat.value * 100)} %`);
         row.append(el('dt', '', stat.label), bar);
         stats.append(row);
       }
       const damage = el('p', 'car-damage');
-      const action = el('button', 'car-action');
-      action.type = 'button';
+      const made = iconButton('car-action button', 'go');
+      const action = made.button;
       action.addEventListener('click', () => {
         const kind = action.dataset.kind;
         if (kind === 'buy') act(CityAction.Buy, spec.id);
         else if (kind === 'select') act(CityAction.Select, spec.id);
       });
       card.append(
-        sprite,
+        picture,
         el('h3', '', spec.name),
         el('p', 'car-perk', carPerk(spec)),
         stats,
@@ -71,15 +95,22 @@ export class GaragePanel {
         action
       );
       list.append(card);
-      this.cards.push({ root: card, sprite, damage, action });
+      this.cards.push({
+        root: card,
+        damage,
+        action,
+        actionIcon: made.icon,
+        actionText: made.text,
+      });
     }
 
-    this.repair = el('button', 'garage-repair');
-    this.repair.type = 'button';
+    const repair = iconButton('garage-repair button good', 'wrench');
+    this.repair = repair.button;
+    this.repairText = repair.text;
     this.repair.addEventListener('click', () => act(CityAction.Repair, 0));
     const footer = el('footer', 'garage-foot');
     footer.append(this.repair);
-    root.append(header, list, footer);
+    root.append(tab, header, list, footer);
   }
 
   get isOpen(): boolean {
@@ -91,20 +122,14 @@ export class GaragePanel {
     setHidden(this.root, !open);
   }
 
-  /** @param paint the driver's colour: every car in the garage is shown in it. */
-  render(profile: CityProfile, paint: number): void {
+  render(profile: CityProfile): void {
     setText(this.money, money(profile.money));
-    if (paint !== this.paint) {
-      this.paint = paint;
-      const palette = cityPalette(paint);
-      for (const [index, card] of this.cards.entries())
-        drawSideView(card.sprite, carModel(playerLook(carSpecs[index].id)), palette);
-    }
     for (const [index, card] of this.cards.entries()) {
       const spec = carSpecs[index];
       const offer = carOffer(profile, spec);
       setFlag(card.root, 'state', offer.kind);
-      setText(card.action, offer.label);
+      setText(card.actionText, offer.label);
+      setFlag(card.actionIcon, 'bicon', offerIcon[offer.kind]);
       setFlag(card.action, 'kind', offer.kind);
       card.action.disabled =
         offer.kind === 'selected' || (offer.kind === 'buy' && !offer.affordable);
@@ -113,7 +138,7 @@ export class GaragePanel {
       setFlag(card.damage, 'level', damage >= 70 ? 'bad' : damage >= 35 ? 'worn' : null);
     }
     const offer = repairOffer(profile);
-    setText(this.repair, offer.label);
+    setText(this.repairText, offer.label);
     this.repair.disabled = !offer.enabled;
   }
 }

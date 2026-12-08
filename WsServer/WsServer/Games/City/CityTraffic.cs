@@ -6,16 +6,19 @@ namespace WsServer.Games;
 public readonly record struct CityObstacle(float X, float Z, float Radius);
 
 /// <summary>
-/// The city's own cars. Right-hand traffic on the 3×3 road grid: a lane 3 to the right of
-/// the road's axis, a curve through each intersection. The street in front of the garage
+/// The city's own cars. Right-hand traffic on the road grid (a node per pair of
+/// <see cref="CityMap.RoadCenters"/>): the middle of the right-hand lane, a curve through
+/// each intersection. The street in front of the garage
 /// has no traffic, which makes its far corner a dead end — cars turn round inside it.
 /// Tick thread only; all randomness comes from the given <see cref="Random"/>.
 /// </summary>
 public sealed class CityTraffic
 {
-    public const int DefaultCount = 8;
+    public const int DefaultCount = 12;
     public const float CruiseSpeed = 11;
-    private const float Lane = 3;
+    /// <summary>The lane's line: the middle of the road's right half.</summary>
+    private static readonly float Lane = CityMap.RoadHalf / 2;
+    private static readonly int Nodes = CityMap.RoadCenters.Count;
     private const float Acceleration = 8;
     private const float Braking = 30;
     /// <summary>The corridor ahead a car brakes for: this long beyond its bumper…</summary>
@@ -58,8 +61,8 @@ public sealed class CityTraffic
     {
         _random = random;
         var streets = new List<((int X, int Z) Node, (int X, int Z) Dir)>();
-        for (var x = -1; x <= 1; x++)
-            for (var z = -1; z <= 1; z++)
+        for (var x = 0; x < Nodes; x++)
+            for (var z = 0; z < Nodes; z++)
                 foreach (var dir in Directions)
                     if (Open((x, z), dir))
                         streets.Add(((x, z), dir));
@@ -90,9 +93,19 @@ public sealed class CityTraffic
     public static bool Open((int X, int Z) node, (int X, int Z) dir)
     {
         var to = (X: node.X + dir.X, Z: node.Z + dir.Z);
-        if (Math.Abs(to.X) > 1 || Math.Abs(to.Z) > 1)
+        if (to.X < 0 || to.Z < 0 || to.X >= Nodes || to.Z >= Nodes)
             return false;
-        return !(node.Z == 1 && to.Z == 1 && Math.Min(node.X, to.X) == -1);
+        return !(node.Z == to.Z && IsGarageStreet(node, to));
+    }
+
+    /// <summary>The street between two neighbouring nodes on one row that the garage zone is on.</summary>
+    private static bool IsGarageStreet((int X, int Z) a, (int X, int Z) b)
+    {
+        var (minX, maxX, minZ, maxZ) = CityMap.Garage;
+        var road = CityMap.RoadCenters[a.Z];
+        var from = CityMap.RoadCenters[Math.Min(a.X, b.X)];
+        var to = CityMap.RoadCenters[Math.Max(a.X, b.X)];
+        return minX > from && maxX < to && maxZ > road - CityMap.RoadHalf && minZ < road + CityMap.RoadHalf;
     }
 
     /// <summary>
@@ -224,7 +237,7 @@ public sealed class CityTraffic
         car.InNode = true;
     }
 
-    private static Vector2 Centre((int X, int Z) node) => new(node.X * CityMap.Block, node.Z * CityMap.Block);
+    private static Vector2 Centre((int X, int Z) node) => new(CityMap.RoadCenters[node.X], CityMap.RoadCenters[node.Z]);
     private static Vector2 Along((int X, int Z) dir) => new(dir.X, dir.Z);
     /// <summary>To the right of the direction of travel (heading 0 looks along −z, its right is +x).</summary>
     private static Vector2 Right((int X, int Z) dir) => new(-dir.Z, dir.X);

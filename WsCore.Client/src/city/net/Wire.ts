@@ -84,6 +84,8 @@ export interface CityCar {
   z: number;
   heading: number;
   speed: number;
+  /** Sideways speed, + to the car's right (a drift). */
+  slip?: number;
   /** Paint index given by the server. */
   color?: number;
   /** Cars.json id. */
@@ -245,7 +247,20 @@ export function readFrame(bytes: Uint8Array, ownCar: number): CityState | null {
       const z = r.f32();
       const heading = r.f32();
       const speed = r.f32();
-      cars.push({ clientId, color, model, damage, cargo, x, z, heading, speed, name: r.name() });
+      const slip = r.f32();
+      cars.push({
+        clientId,
+        color,
+        model,
+        damage,
+        cargo,
+        x,
+        z,
+        heading,
+        speed,
+        slip,
+        name: r.name(),
+      });
     }
     const traffic: CityNpc[] = [];
     for (let i = 0, n = r.u8(); i < n; i++) {
