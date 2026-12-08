@@ -444,7 +444,9 @@ function start(status: HTMLElement, world: CityMeshes): void {
   }
 
   // The entry: the driver's name (remembered), then the city; also «the server is unreachable».
-  const entry = document.querySelector<HTMLFormElement>('#entry')!;
+  // Not a <form>: the jam's sandboxed frame has no `allow-forms`, so a submission is blocked
+  // before its `submit` event — the button's click and Enter in the field start the drive.
+  const entry = document.querySelector<HTMLElement>('#entry')!;
   const entryTitle = entry.querySelector<HTMLElement>('h1')!;
   const entryText = entry.querySelector<HTMLElement>('p')!;
   const entryName = entry.querySelector<HTMLInputElement>('#entry-name')!;
@@ -455,8 +457,7 @@ function start(status: HTMLElement, world: CityMeshes): void {
     entry.hidden = false;
     entryGo.focus();
     status.textContent = '';
-    entry.addEventListener('submit', event => {
-      event.preventDefault();
+    const go = () => {
       if (socket) return;
       const name = entryName.value.trim().slice(0, 16) || readName();
       saveName(name);
@@ -464,6 +465,12 @@ function start(status: HTMLElement, world: CityMeshes): void {
       status.textContent = 'Подключаемся к городу…';
       connect(name);
       canvas.focus();
+    };
+    entryGo.addEventListener('click', go);
+    entryName.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault();
+      go();
     });
     entrySolo.addEventListener('click', () => {
       socket?.close();

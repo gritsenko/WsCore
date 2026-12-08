@@ -72,7 +72,7 @@
         <div id="toasts" role="status" aria-live="polite"></div>
       </div>
       <section id="garage" class="garage panel" aria-label="Гараж" hidden></section>
-      <form id="entry" class="entry panel" hidden>
+      <div id="entry" class="entry panel" role="form" hidden>
         <div class="tab"><span>Такси</span></div>
         <h1>Воксельный город</h1>
         <p>Такси на общем сервере: возите пассажиров и посылки, копите на новую машину.</p>
@@ -80,11 +80,11 @@
           Имя водителя
           <input id="entry-name" maxlength="16" autocomplete="nickname" spellcheck="false" />
         </label>
-        <button id="entry-go" class="button good" type="submit">
+        <button id="entry-go" class="button good" type="button">
           <i class="bicon" data-bicon="go"></i><span>Поехать</span>
         </button>
         <button id="entry-solo" class="button" type="button" hidden>Прокатиться без сервера</button>
-      </form>
+      </div>
       <p class="keyboard plate">
         WASD / стрелки — езда · пробел — ручник: <b>дрифт</b> · гараж — встаньте на площадку
       </p>
