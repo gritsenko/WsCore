@@ -84,6 +84,11 @@ public sealed record StoredGame(string Id, string Slug, uint OwnerUserId, string
     public long CreatedMs { get; init; }
     public long UpdatedMs { get; init; }
     public uint NextReleaseNo { get; init; } = 1;
+    /// <summary>
+    /// A link game: "Play" opens this https address in a new tab instead of a hosted build
+    /// (it wins over the releases). Empty = an ordinary game.
+    /// </summary>
+    public string ExternalUrl { get; init; } = string.Empty;
 }
 
 /// <summary>
@@ -117,7 +122,7 @@ public sealed record StoredGameRelease(string GameId, uint No, uint AuthorUserId
 public sealed record StoredApiToken(string Hash, uint UserId, string Name, long CreatedMs, long LastUsedMs);
 
 /// <summary>A game's all-time audience counters (authors excluded), kept on its row.</summary>
-public sealed record StoredGameCounters(string GameId, long Views, long Launches, long Plays, long ActiveMs);
+public sealed record StoredGameCounters(string GameId, long Views, long Launches, long Plays, long ActiveMs, long Clicks = 0);
 
 /// <summary>
 /// One play session of a game (from "Play" to leaving): who (a user, or an anonymous
@@ -141,20 +146,22 @@ public sealed record StoredPlaySession(string Id, string GameId, uint ReleaseNo,
 /// <summary>An event a game reported through the jam bridge (levelComplete / logEvent), or a mock-ad event.</summary>
 public sealed record StoredPlayEvent(string SessionId, string GameId, bool Own, string Name, string Level, string Params, long Ms);
 
-/// <summary>A page view or a launch of a game (authors' own are not recorded).</summary>
+/// <summary>A page view, a launch or a click on a link game's "Play" (authors' own are not recorded).</summary>
 public sealed record StoredGameHit(string GameId, string Kind, uint UserId, string VisitorId, string Source, long Ms);
 
 /// <summary>Additions to one game's (or, with an empty id, the whole portal's) counters of one UTC day.</summary>
-public sealed record GameDailyDelta(string GameId, string Day, long Views, long Launches, long Plays, long ActiveMs, long NewPlayers = 0);
+public sealed record GameDailyDelta(string GameId, string Day, long Views, long Launches, long Plays, long ActiveMs,
+    long NewPlayers = 0, long Clicks = 0);
 
 /// <summary>One day of a game's counters.</summary>
-public sealed record GameDay(string Day, long Views, long Launches, long Plays, long ActiveMs, long Players);
+public sealed record GameDay(string Day, long Views, long Launches, long Plays, long ActiveMs, long Players, long Clicks = 0);
 
 /// <summary>A count by name (an event, a level, a traffic source).</summary>
 public sealed record NamedCount(string Name, long Count);
 
 /// <summary>One game's sums over a period (the portal's table).</summary>
-public sealed record GamePeriod(string GameId, long Views, long Launches, long Plays, long ActiveMs, long Players);
+public sealed record GamePeriod(string GameId, long Views, long Launches, long Plays, long ActiveMs, long Players,
+    long Clicks = 0);
 
 /// <summary>What the storage knows about a game's audience since a moment (authors excluded).</summary>
 public sealed record GameStatsData(

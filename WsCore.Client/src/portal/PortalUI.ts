@@ -36,6 +36,8 @@ export interface PortalCallbacks {
   /** "All games" on a game's page. */
   onBack(): void;
   onPlay(game: PortalGame): void;
+  /** «Играть» on a link game: the browser opens its site in a new tab; counted as a click. */
+  onLinkClick?(game: PortalGame): void;
   onBoardConfigure?(board: string, settings: BoardSettings): void;
   onBoardReset?(board: string): void;
   onBoardDelete?(board: string): void;
@@ -125,15 +127,30 @@ export default class PortalUI {
     if (game.tags.length) info.appendChild(tags(game.tags));
 
     const actions = div('portal-actions');
-    const play = el(
-      'button',
-      'portal-play',
-      game.playUrl ? 'Играть' : 'Сборки ещё нет'
-    ) as HTMLButtonElement;
-    play.type = 'button';
-    play.disabled = !game.playUrl;
-    play.onclick = () => this.callbacks.onPlay(game);
-    actions.appendChild(play);
+    if (game.externalUrl) {
+      // A real link, not window.open from a handler: no popup blocker stops it, and the
+      // middle click / "open in new tab" work as everywhere.
+      const link = el('a', 'portal-play portal-play-link', 'Играть ↗') as HTMLAnchorElement;
+      link.href = game.externalUrl;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.title = new URL(game.externalUrl).host;
+      link.onclick = () => this.callbacks.onLinkClick?.(game);
+      link.onauxclick = e => {
+        if (e.button === 1) this.callbacks.onLinkClick?.(game);
+      };
+      actions.appendChild(link);
+    } else {
+      const play = el(
+        'button',
+        'portal-play',
+        game.playUrl ? 'Играть' : 'Сборки ещё нет'
+      ) as HTMLButtonElement;
+      play.type = 'button';
+      play.disabled = !game.playUrl;
+      play.onclick = () => this.callbacks.onPlay(game);
+      actions.appendChild(play);
+    }
     const share = el('button', 'portal-share', 'Скопировать ссылку') as HTMLButtonElement;
     share.type = 'button';
     share.onclick = () => {
@@ -163,8 +180,13 @@ export default class PortalUI {
     info.appendChild(actions);
 
     const meta = div('portal-meta');
-    if (game.plays) meta.appendChild(el('span', undefined, plays(game.plays)));
-    if (game.version) meta.appendChild(el('span', undefined, `Версия ${game.version}`));
+    if (game.externalUrl) {
+      meta.appendChild(el('span', undefined, `на сайте ${new URL(game.externalUrl).host}`));
+      if (game.clicks) meta.appendChild(el('span', undefined, clicks(game.clicks)));
+    } else {
+      if (game.plays) meta.appendChild(el('span', undefined, plays(game.plays)));
+      if (game.version) meta.appendChild(el('span', undefined, `Версия ${game.version}`));
+    }
     if (game.updatedMs)
       meta.appendChild(
         el('span', undefined, `обновлена ${new Date(game.updatedMs).toLocaleDateString('ru-RU')}`)
@@ -283,7 +305,9 @@ export default class PortalUI {
     if (game.tagline) body.appendChild(el('div', 'portal-card-tagline', game.tagline));
     const foot = div('portal-card-foot');
     if (playing.length) foot.appendChild(el('span', 'portal-live', `играют: ${playing.length}`));
-    if (game.plays) foot.appendChild(el('span', 'portal-card-plays', plays(game.plays)));
+    if (game.externalUrl) {
+      if (game.clicks) foot.appendChild(el('span', 'portal-card-plays', clicks(game.clicks)));
+    } else if (game.plays) foot.appendChild(el('span', 'portal-card-plays', plays(game.plays)));
     if (game.tags.length)
       foot.appendChild(el('span', 'portal-card-tags', game.tags.slice(0, 3).join(' · ')));
     body.appendChild(foot);
@@ -306,11 +330,19 @@ function pluralRu(n: number, one: string, few: string, many: string): string {
 
 /** "1 партия", "3 партии", "1,2 тыс. партий". */
 export function plays(n: number): string {
-  const word = pluralRu(n, 'партия', 'партии', 'партий');
+  return compactCount(n, 'партия', 'партии', 'партий');
+}
+
+/** A link game's clicks on «Играть»: "1 переход", "3 перехода", "1,2 тыс. переходов". */
+export function clicks(n: number): string {
+  return compactCount(n, 'переход', 'перехода', 'переходов');
+}
+
+function compactCount(n: number, one: string, few: string, many: string): string {
   const compact = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1).replace('.', ','));
-  if (n >= 1_000_000) return `${compact(Math.round(n / 100_000) / 10)} млн партий`;
-  if (n >= 1000) return `${compact(Math.round(n / 100) / 10)} тыс. партий`;
-  return `${n} ${word}`;
+  if (n >= 1_000_000) return `${compact(Math.round(n / 100_000) / 10)} млн ${many}`;
+  if (n >= 1000) return `${compact(Math.round(n / 100) / 10)} тыс. ${many}`;
+  return `${n} ${pluralRu(n, one, few, many)}`;
 }
 
 /** The game's cover, or — without one — a colour from its id and its initial. */

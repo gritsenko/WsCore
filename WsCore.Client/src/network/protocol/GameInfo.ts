@@ -20,6 +20,8 @@ export class GameInfo {
     coverUrl: string | null;
     headerUrl: string | null;
     screenshots: (string | null)[] | null;
+    externalUrl: string | null;
+    clicks: number;
 
     constructor() {
         this.id = null;
@@ -40,6 +42,8 @@ export class GameInfo {
         this.coverUrl = null;
         this.headerUrl = null;
         this.screenshots = null;
+        this.externalUrl = null;
+        this.clicks = 0;
 
     }
 
@@ -55,7 +59,7 @@ export class GameInfo {
             return;
         }
 
-        writer.writeObjectHeader(18);
+        writer.writeObjectHeader(20);
         writer.writeString(value.id);
         writer.writeString(value.slug);
         writer.writeString(value.title);
@@ -74,6 +78,8 @@ export class GameInfo {
         writer.writeString(value.coverUrl);
         writer.writeString(value.headerUrl);
         writer.writeArray(value.screenshots, (writer, x) => writer.writeString(x));
+        writer.writeString(value.externalUrl);
+        writer.writeUint32(value.clicks);
 
     }
 
@@ -98,7 +104,7 @@ export class GameInfo {
         }
 
         const value = new GameInfo();
-        if (count == 18) {
+        if (count == 20) {
             value.id = reader.readString();
             value.slug = reader.readString();
             value.title = reader.readString();
@@ -117,9 +123,11 @@ export class GameInfo {
             value.coverUrl = reader.readString();
             value.headerUrl = reader.readString();
             value.screenshots = reader.readArray(reader => reader.readString());
+            value.externalUrl = reader.readString();
+            value.clicks = reader.readUint32();
 
         }
-        else if (count > 18) {
+        else if (count > 20) {
             throw new Error("Current object's property count is larger than type schema, can't deserialize about versioning.");
         }
         else {
@@ -142,6 +150,8 @@ export class GameInfo {
             value.coverUrl = reader.readString(); if (count == 16) return value;
             value.headerUrl = reader.readString(); if (count == 17) return value;
             value.screenshots = reader.readArray(reader => reader.readString()); if (count == 18) return value;
+            value.externalUrl = reader.readString(); if (count == 19) return value;
+            value.clicks = reader.readUint32(); if (count == 20) return value;
 
         }
         return value;

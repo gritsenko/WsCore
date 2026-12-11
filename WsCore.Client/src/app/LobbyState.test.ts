@@ -1050,6 +1050,46 @@ describe('LobbyState games portal', () => {
     expect(views.mock.calls[1].slice(0, 2)).toEqual(['bbbbbbbbbb', 'catalog']);
   });
 
+  it('a link game: «Играть» is a click on its site, not a join; no boards, nobody playing', async () => {
+    const { client, joins } = await enterAt('/games/elsewhere', '');
+    const clicks = vi.spyOn(client, 'sendGameClickRequest');
+    const boards = vi.spyOn(client, 'leaderboard');
+    const link = gameInfo('cccccccccc', 'elsewhere');
+    link.externalUrl = 'https://elsewhere.example/play';
+    link.clicks = 4;
+    catalog(client, link);
+
+    const game = client.games[0];
+    expect(game.externalUrl).toBe('https://elsewhere.example/play');
+    expect(game.clicks).toBe(4);
+    const [kind, card, shownBoards] = pages[0].shown[pages[0].shown.length - 1] as unknown[];
+    expect(kind).toBe('game');
+    expect((card as { playing: unknown[] }).playing).toEqual([]);
+    expect(shownBoards).toBeNull();
+    expect(boards).not.toHaveBeenCalled();
+
+    // The page's link opens the site itself; the state only counts it, with how the page was reached.
+    const callbacks = (pages[0] as any).callbacks;
+    callbacks.onLinkClick(game);
+    expect(clicks).toHaveBeenCalledOnce();
+    expect(clicks.mock.calls[0].slice(0, 2)).toEqual(['cccccccccc', 'link']);
+    joins.mockClear();
+    callbacks.onPlay(game);
+    expect(joins).not.toHaveBeenCalled();
+
+    // Even in its room (joined by id) a link game is never put on the stage.
+    client.onJoinRoomResultEvent(result(room('g-cccccccccc', ['TextChat'])));
+    expect(hosts).toHaveLength(0);
+  });
+
+  it('an address that is not https is no link: the game plays from its build', async () => {
+    const { client } = await enterAt('/');
+    const g = gameInfo('dddddddddd', 'plain');
+    g.externalUrl = 'javascript:alert(1)';
+    catalog(client, g);
+    expect(client.games[0].externalUrl).toBe('');
+  });
+
   it('an unnamed visitor may browse and play but not write; "enter" asks for a name', async () => {
     const s = await setup();
     const signIn = vi.fn();

@@ -90,6 +90,13 @@ public class GameViewRequestHandler(GameAnalytics analytics) : RequestHandlerBas
             request.VisitorId ?? string.Empty);
 }
 
+public class GameClickRequestHandler(GameAnalytics analytics) : RequestHandlerBase<GameClickRequest>
+{
+    protected override void Handle(uint clientId, GameClickRequest request)
+        => analytics.Click(clientId, request.GameId ?? string.Empty, request.Source ?? string.Empty,
+            request.VisitorId ?? string.Empty);
+}
+
 public class GamePlayBeatRequestHandler(GameAnalytics analytics) : RequestHandlerBase<GamePlayBeatRequest>
 {
     protected override void Handle(uint clientId, GamePlayBeatRequest request) => analytics.Beat(clientId, request);

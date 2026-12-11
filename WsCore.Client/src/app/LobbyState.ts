@@ -438,7 +438,7 @@ export default class LobbyState {
 
   private handleRoomJoined(roomId: string): void {
     const game = this.client.gameByRoom(roomId);
-    if (game?.playUrl) {
+    if (game?.playUrl && !game.externalUrl) {
       this.rejoiningGame = null;
       this.startGame(game);
     } else if (this.rejoiningGame && roomId === this.client.homeRoomId) {
@@ -1089,6 +1089,7 @@ export default class LobbyState {
       onOpen: slug => this.openPortal({ kind: 'game', slug }, true, 'catalog'),
       onBack: () => this.openPortal({ kind: 'catalog' }),
       onPlay: game => this.play(game),
+      onLinkClick: game => this.reportClick(game),
       onBoardConfigure: (board, settings) => this.configureBoard('configure', board, settings),
       onBoardReset: board => this.configureBoard('reset', board),
       onBoardDelete: board => this.configureBoard('delete', board),
@@ -1121,6 +1122,12 @@ export default class LobbyState {
     this.client.sendGameViewRequest(game.id, source, this.visitorId());
   }
 
+  /** «Играть» on a link game (the browser opens its site): a click, not a launch. */
+  private reportClick(game: PortalGame): void {
+    const source = this.viewSources.get(game.id) ?? 'catalog';
+    this.client.sendGameClickRequest(game.id, source, this.visitorId());
+  }
+
   /** Our anonymous visitor id — only while we are nobody (an identified user is itself). */
   private visitorId(): string {
     return this.client.isAnonymous ? loadOrCreateVisitorId() : '';
@@ -1144,6 +1151,7 @@ export default class LobbyState {
         key,
         view: new StatsView({
           scope: key ? 'game' : 'portal',
+          isLink: !!this.client.games.find(g => g.id === key)?.externalUrl,
           load: days => api.stats(key || null, days).then(parseStats),
           onOpenGame: slug => this.openPortal({ kind: 'game', slug }),
         }),
@@ -1230,7 +1238,10 @@ export default class LobbyState {
     if (!host) return;
     const game = this.client.games.find(g => g.id === host.game.id);
     // Gone from the catalog = no longer ours to see; the server moves us out of its room.
-    if (game) host.setUpdateAvailable(!!game.playUrl && game.playUrl !== host.game.playUrl);
+    if (game)
+      host.setUpdateAvailable(
+        !game.externalUrl && !!game.playUrl && game.playUrl !== host.game.playUrl
+      );
   }
 
   private renderGamesNav(): void {
@@ -1242,6 +1253,8 @@ export default class LobbyState {
   }
 
   private cardOf(game: PortalGame): PortalCard {
+    // A link game is played on its own site: nobody is ever in its room.
+    if (game.externalUrl) return { game, playing: [] };
     const playing = [...this.client.presence.values()]
       .filter(u => u.roomId === game.roomId && u.status !== PresenceStatus.Offline)
       .map(u => ({ userId: u.userId, name: u.name, avatarUrl: this.client.avatarUrl(u) }));
@@ -1259,12 +1272,14 @@ export default class LobbyState {
       cards = game ? [this.cardOf(game)] : [];
     }
     const game = route.kind === 'game' ? cards[0]?.game : undefined;
-    if (game && this.boards?.gameId !== game.id) this.loadBoards(game.id);
+    // A link game has no boards: nothing reports to them from another site.
+    if (game && !game.externalUrl && this.boards?.gameId !== game.id) this.loadBoards(game.id);
     // Whether we may set the boards up is decided now: the page may load before we are identified.
     const list = game && this.boards?.gameId === game.id ? this.boards.list : null;
     const me = this.client.subject;
     const editable = !!game && !!me && (me.isAdmin || me.userId === game.ownerUserId);
-    const boards: BoardsView | null = game && list ? { boards: list, canEdit: editable } : null;
+    const boards: BoardsView | null =
+      game && list && !game.externalUrl ? { boards: list, canEdit: editable } : null;
     const statsKey = this.stats?.key ?? null;
     const drawn = JSON.stringify([
       route,
@@ -1373,7 +1388,7 @@ export default class LobbyState {
   }
 
   private play(game: PortalGame): void {
-    if (!game.playUrl) return;
+    if (!game.playUrl || game.externalUrl) return; // a link game opens its site instead
     if (this.client.permissions.isBanned(this.client.subject, game.roomId)) {
       this.ui.addSystemMessage(`Вы заблокированы в комнате игры «${game.title}»`);
       return;
@@ -1389,7 +1404,7 @@ export default class LobbyState {
       onLeave: () => this.leaveGame(true),
       onRestart: () => {
         const latest = this.client.games.find(g => g.id === game.id);
-        if (latest?.playUrl) this.startGame(latest);
+        if (latest?.playUrl && !latest.externalUrl) this.startGame(latest);
       },
       onToggleChat: () => this.ui.togglePlayingChat(),
       play: this.playReporter(game),

@@ -19,8 +19,8 @@ Keep `--scope user`: a project-level config is committed, and the token with it.
 | `list_scopes` | Always `personal` here (no crews, studios or jams). |
 | `list_projects` | The games you may write to. |
 | `get_project(projectId)` | One game: fields, pictures (ids), releases (`releaseId`), boards, links. |
-| `create_project(title, scope?, tagline?, description?, tags?)` | A new game — a **draft**, seen by its owner and admins only. |
-| `update_project(projectId, title?, tagline?, description?, tags?)` | Only the fields named are written. |
+| `create_project(title, scope?, tagline?, description?, tags?, externalUrl?)` | A new game — a **draft**, seen by its owner and admins only. |
+| `update_project(projectId, title?, tagline?, description?, tags?, externalUrl?)` | Only the fields named are written. |
 | `push_build(projectId, filename, size)` | Opens an upload; answers with the `curl` command(s) to run. |
 | `upload_status(sessionId)` | What has arrived — resume by sending only `missing`. |
 | `complete_build(sessionId, version?, notes?)` | Unpacks, hosts, and makes it the game's new **release**. |
@@ -44,6 +44,17 @@ to go on rather than inventing a changelog).
 
 The answer carries `pageUrl` (the game's page — share it) and `playUrl` (the build itself).
 
+## A link game
+
+A game that lives on its own site gets a card here all the same: set `externalUrl` (an
+absolute `https://` address, no login in it, ≤ 512 characters; `""` clears it). Its page,
+cover, screenshots, link previews and visibility are as for any game, but **Play** opens the
+address in a new tab instead of a hosted build, and the page shows no leaderboards and no
+game chat (nothing reports to them from another site). The portal counts **clicks** on Play
+instead of plays. The address wins over any release: builds stay and `complete_build` still
+works — clearing the address brings the hosted build back. The portal never fetches the
+address.
+
 ## Pictures
 
 Covers, headers and screenshots are the author's own pictures: upload the files they name.
@@ -52,7 +63,8 @@ Never make or choose a picture yourself. PNG, JPEG, WebP or GIF, ≤ 8 MB; a 16:
 
 ## The REST API (scripts, CI)
 
-The same operations, `Authorization: Bearer tox_…`: `POST /api/games`, `PATCH /api/games/{id}`,
+The same operations, `Authorization: Bearer tox_…`: `POST /api/games`, `PATCH /api/games/{id}`
+(`{"externalUrl": "https://…"}` makes a link game),
 `POST /api/games/{id}/visibility`, `PUT /api/games/{id}/build?filename=&version=&notes=`
 (body = the file), `PUT /api/games/{id}/media?kind=cover|header|screenshot`,
 `PUT /api/games/{id}/screenshots {"ids":[…]}`, `GET /api/games/{id}/stats?days=30`,

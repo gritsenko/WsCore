@@ -1,6 +1,6 @@
 import { el } from '../lobby/LobbyUI';
 import type { PortalGame } from '../network/ClientEvents';
-import { mediaIdOf } from './GamesApi';
+import { GamesApiError, mediaIdOf } from './GamesApi';
 
 export interface GameFieldsEdit {
   title: string;
@@ -8,6 +8,8 @@ export interface GameFieldsEdit {
   tagline: string;
   tags: string[];
   description: string;
+  /** A link game's https address; '' = an ordinary game (played from its build). */
+  externalUrl: string;
 }
 
 export interface GameEditorHandlers {
@@ -87,23 +89,50 @@ export default class GameEditor {
     description.placeholder =
       'Что это за игра, как играть. Поддерживается **жирный**, *курсив*, списки «- », заголовки «## ».';
     field('Описание', description);
+    const externalUrl = field(
+      'Адрес игры (если она живёт на своём сайте)',
+      text(game.externalUrl, 512, 'https://…')
+    ) as HTMLInputElement;
+    externalUrl.type = 'url';
+    externalUrl.inputMode = 'url';
+    const urlError = el('div', 'lobby-dialog-hint lobby-dialog-status-error');
+    urlError.hidden = true;
+    dialog.appendChild(urlError);
+    dialog.appendChild(
+      el(
+        'div',
+        'lobby-dialog-hint',
+        '«Играть» откроет этот адрес в новой вкладке вместо сборки. Таблиц рекордов и чата игры на её странице не будет, вместо партий считаются переходы. Пусто — обычная игра со сборкой.'
+      )
+    );
 
     const saveRow = el('div', 'lobby-dialog-buttons');
     const save = el('button', 'lobby-dialog-button lobby-dialog-button-primary', 'Сохранить');
     save.type = 'button';
     save.onclick = () =>
-      this.run(() =>
-        handlers.onSave({
-          title: title.value.trim(),
-          slug: slug.value.trim().toLowerCase(),
-          tagline: tagline.value.trim(),
-          tags: tags.value
-            .split(',')
-            .map(t => t.trim())
-            .filter(Boolean),
-          description: description.value,
-        })
-      );
+      this.run(async () => {
+        urlError.hidden = true;
+        try {
+          await handlers.onSave({
+            title: title.value.trim(),
+            slug: slug.value.trim().toLowerCase(),
+            tagline: tagline.value.trim(),
+            tags: tags.value
+              .split(',')
+              .map(t => t.trim())
+              .filter(Boolean),
+            description: description.value,
+            externalUrl: externalUrl.value.trim(),
+          });
+        } catch (e) {
+          if (e instanceof GamesApiError && e.code === 'bad_url') {
+            urlError.textContent = 'Нужен полный адрес https://… без логина и пароля в нём';
+            urlError.hidden = false;
+            e.message = 'Адрес игры не подходит';
+          }
+          throw e;
+        }
+      });
     this.status = el('div', 'lobby-dialog-status');
     this.status.hidden = true;
     saveRow.append(save, this.status);

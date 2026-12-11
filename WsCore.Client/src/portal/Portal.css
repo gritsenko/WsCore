@@ -248,6 +248,15 @@
   background: var(--accent-strong);
 }
 
+/* A link game's «Играть ↗» is an <a>: the same button, no underline. */
+.portal-play-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  text-decoration: none;
+}
+
 .portal-play:disabled {
   background: var(--surface-hover);
   color: var(--text-muted);
@@ -271,7 +280,8 @@
 
 .portal-meta {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   color: var(--text-muted);
   font-size: 13px;
 }

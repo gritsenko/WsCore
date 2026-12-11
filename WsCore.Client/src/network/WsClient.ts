@@ -383,6 +383,8 @@ export default class WsClient<T extends IPlayer = IPlayer> extends WsConnection<
                 const url = p ? this.serverPathUrl(p) : null;
                 return url ? [url] : [];
               }),
+              externalUrl: httpsUrl(g.externalUrl),
+              clicks: g.clicks,
             },
           ]
         : []
@@ -1148,5 +1150,16 @@ export default class WsClient<T extends IPlayer = IPlayer> extends WsConnection<
    */
   shouldReceiveSpatialUpdates(): boolean {
     return this.roomManager.shouldReceiveSpatialUpdates(this.clientId);
+  }
+}
+
+/** A link game's address as the page may use it: an absolute https URL, else '' (an ordinary game). */
+export function httpsUrl(value: string | null | undefined): string {
+  if (!value) return '';
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
+  } catch {
+    return '';
   }
 }

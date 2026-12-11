@@ -156,7 +156,9 @@ public static class GamesHttp
 
     // ---- REST API -----------------------------------------------------------------------
 
-    public sealed record GameBody(string? Title, string? Tagline, string? Description, List<string>? Tags, string? Slug);
+    /// <summary>A game's fields; <see cref="ExternalUrl"/> makes it a link game ("" = an ordinary game again).</summary>
+    public sealed record GameBody(string? Title, string? Tagline, string? Description, List<string>? Tags, string? Slug,
+        string? ExternalUrl = null);
 
     public sealed record VisibilityBody(string? Visibility);
 
@@ -166,7 +168,13 @@ public static class GamesHttp
     public sealed record GameDto(string Id, string Slug, string Title, string Tagline, string Description,
         IReadOnlyList<string> Tags, string Visibility, string RoomId, string PageUrl, string? PlayUrl,
         string CreatedAt, string UpdatedAt, IReadOnlyList<ReleaseDto> Releases,
-        MediaDto? Cover, MediaDto? Header, IReadOnlyList<MediaDto> Screenshots);
+        MediaDto? Cover, MediaDto? Header, IReadOnlyList<MediaDto> Screenshots)
+    {
+        /// <summary>A link game's address ("Play" opens it in a new tab); empty = an ordinary game.</summary>
+        public string ExternalUrl { get; init; } = string.Empty;
+        /// <summary>A link game's clicks on "Play" (authors excluded).</summary>
+        public long Clicks { get; init; }
+    }
 
     /// <summary>
     /// The game page with link-preview tags: <c>GET /games/{slug}</c> answers the client's
@@ -459,7 +467,7 @@ public static class GamesHttp
     }
 
     private static GameFields Fields(GameBody body)
-        => new(body.Title, body.Tagline, body.Description, body.Tags, body.Slug);
+        => new(body.Title, body.Tagline, body.Description, body.Tags, body.Slug, body.ExternalUrl);
 
     /// <summary>
     /// Runs a catalog operation on the tick thread as the token's user and turns the
@@ -640,7 +648,7 @@ public static class GamesHttp
 
     public sealed record BuildPublished(GameDto Game, ReleaseDto Release, IReadOnlyList<string> Warnings);
 
-    public sealed record StatsTotals(long Views, long Launches, long Plays, long ActiveMs);
+    public sealed record StatsTotals(long Views, long Launches, long Plays, long ActiveMs, long Clicks);
 
     public sealed record SessionStats(int Sessions, long MedianMs, long LongestMs, int AtLeast1Min, int AtLeast3Min,
         int AtLeast10Min);
@@ -651,7 +659,7 @@ public static class GamesHttp
 
     /// <summary>A game's line in the portal's table (its title as of now).</summary>
     public sealed record GameRow(string GameId, string Title, string Slug, long Views, long Launches, long Plays,
-        long ActiveMs, long Players);
+        long ActiveMs, long Players, long Clicks);
 
     private static async Task<IResult> Stats(HttpContext http, string? idOrSlug)
     {
@@ -699,11 +707,12 @@ public static class GamesHttp
         return Results.Json(new StatsDto(
             target.GameId.Length > 0 ? target.GameId : null,
             days,
-            target.Totals is { } t ? new StatsTotals(t.Views, t.Launches, t.Plays, t.ActiveMs) : null,
+            target.Totals is { } t ? new StatsTotals(t.Views, t.Launches, t.Plays, t.ActiveMs, t.Clicks) : null,
             Summarize(data.SessionActiveMs),
             data.Players, data.ReturningPlayers, data.Days, data.Events, data.Levels, data.Sources,
             data.Games.Select(g => catalog.Find(g.GameId) is { } game
-                ? new GameRow(g.GameId, game.Game.Title, game.Game.Slug, g.Views, g.Launches, g.Plays, g.ActiveMs, g.Players)
+                ? new GameRow(g.GameId, game.Game.Title, game.Game.Slug, g.Views, g.Launches, g.Plays, g.ActiveMs, g.Players,
+                    g.Clicks)
                 : null).OfType<GameRow>().ToList()));
     }
 
@@ -734,7 +743,11 @@ public static class GamesHttp
             view.Releases.Reverse().Select(r => ToReleaseDto(catalog, view, r)).ToList(),
             view.Cover is { } cover ? Media(catalog, cover) : null,
             view.Header is { } header ? Media(catalog, header) : null,
-            view.Screenshots.Select(m => Media(catalog, m)).ToList());
+            view.Screenshots.Select(m => Media(catalog, m)).ToList())
+        {
+            ExternalUrl = g.ExternalUrl,
+            Clicks = catalog.ClicksOf(g.Id),
+        };
     }
 
     private static MediaDto Media(GameCatalog catalog, StoredGameMedia m)

@@ -251,6 +251,9 @@ public class GameServerOptions
     public int MaxGameTags { get; set; } = 10;
     public int MaxReleaseNotesLength { get; set; } = 4000;
 
+    /// <summary>Longest address of a link game (<c>StoredGame.ExternalUrl</c>).</summary>
+    public int MaxGameUrl { get; set; } = 512;
+
     /// <summary>Largest cover / header / screenshot (the browser scales pictures down before upload).</summary>
     public int GameMaxMediaMb { get; set; } = 8;
 

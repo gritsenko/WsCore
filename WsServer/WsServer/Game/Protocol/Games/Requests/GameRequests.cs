@@ -53,6 +53,22 @@ public partial class GameViewRequest : IClientRequest
 }
 
 /// <summary>
+/// "Play" pressed on a link game's page (the game opens on its own site in a new tab): a
+/// click, counted like a view (once per 5 s per connection, the game's own people not
+/// counted) and never a launch or a play. Ignored for a game that is not a link.
+/// </summary>
+[GenerateTypeScript]
+[MemoryPackable]
+public partial class GameClickRequest : IClientRequest
+{
+    public static byte TypeId => 159;
+
+    public string GameId = string.Empty;
+    public string Source = string.Empty;
+    public string VisitorId = string.Empty;
+}
+
+/// <summary>
 /// The heartbeat of a play session, from the page playing the game: the first one opens
 /// the session (a launch), then one every ~20 s of played time, when the tab is hidden and
 /// when the game is left (<see cref="Ended"/>). <see cref="ActiveMs"/> is attention time

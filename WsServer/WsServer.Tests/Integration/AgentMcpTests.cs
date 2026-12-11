@@ -261,6 +261,31 @@ public sealed class AgentMcpTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_link_game_through_create_and_update_project()
+    {
+        await using var client = await Client(_adminToken);
+        var created = await Call(client, "create_project", new()
+        {
+            ["title"] = "Elsewhere", ["externalUrl"] = "https://elsewhere.example/",
+        });
+        var id = created.GetProperty("id").GetString()!;
+        Assert.Equal("https://elsewhere.example/", created.GetProperty("externalUrl").GetString());
+
+        Assert.Contains("https://", await Refusal(client, "update_project",
+            new() { ["projectId"] = id, ["externalUrl"] = "http://elsewhere.example/" }));
+        var moved = await Call(client, "update_project", new() { ["projectId"] = id, ["externalUrl"] = "https://moved.example/" });
+        Assert.Equal(("https://moved.example/", "Elsewhere"),
+            (moved.GetProperty("externalUrl").GetString(), moved.GetProperty("title").GetString()));
+        var renamed = await Call(client, "update_project", new() { ["projectId"] = id, ["title"] = "Renamed" });
+        Assert.Equal("https://moved.example/", renamed.GetProperty("externalUrl").GetString()); // untouched
+
+        var project = await Call(client, "get_project", new() { ["projectId"] = id });
+        Assert.Equal("https://moved.example/", project.GetProperty("project").GetProperty("externalUrl").GetString());
+        var listed = (await Call(client, "list_projects")).EnumerateArray().Single(p => p.GetProperty("id").GetString() == id);
+        Assert.Equal("https://moved.example/", listed.GetProperty("externalUrl").GetString());
+    }
+
+    [Fact]
     public async Task Somebody_who_may_not_publish_gets_refusals()
     {
         await using var client = await Client(_userToken);

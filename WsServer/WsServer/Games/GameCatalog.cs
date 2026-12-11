@@ -23,6 +23,8 @@ public sealed record GameView(StoredGame Game, ImmutableList<StoredGameRelease> 
     public string Id => Game.Id;
     public string RoomId => GameCatalog.RoomIdOf(Game.Id);
     public StoredGameRelease? Current => Releases.Count > 0 ? Releases[^1] : null;
+    /// <summary>A link game: played on its own site (the address wins over any release).</summary>
+    public bool IsLink => Game.ExternalUrl.Length > 0;
 }
 
 /// <summary>A refused catalog operation: an HTTP status, a stable code and words for a human.</summary>
@@ -32,9 +34,12 @@ public sealed class GameRequestException(int status, string code, string message
     public string Code { get; } = code;
 }
 
-/// <summary>The editable text fields of a game; null = leave as it is.</summary>
+/// <summary>
+/// The editable text fields of a game; null = leave as it is. <see cref="ExternalUrl"/>:
+/// a link game's https address, "" = an ordinary game again.
+/// </summary>
 public sealed record GameFields(string? Title = null, string? Tagline = null, string? Description = null,
-    IReadOnlyList<string>? Tags = null, string? Slug = null);
+    IReadOnlyList<string>? Tags = null, string? Slug = null, string? ExternalUrl = null);
 
 /// <summary>
 /// The games portal: the games, their releases, and the room each one is played in.
@@ -72,6 +77,9 @@ public sealed class GameCatalog
 
     /// <summary>A game's play count for the cards (set by GameAnalytics, which owns the numbers).</summary>
     public Func<string, uint> PlaysOf { get; set; } = _ => 0;
+
+    /// <summary>A link game's clicks on "Play" for the cards (set by GameAnalytics).</summary>
+    public Func<string, uint> ClicksOf { get; set; } = _ => 0;
 
     public GameCatalog(IChatStorage storage, StorageSnapshot snapshot, GameServerOptions options, RoomManager rooms,
         ChannelPermissions permissions, SessionManager sessions, IGameMessenger messenger, ILogger<GameCatalog> logger)
@@ -175,6 +183,7 @@ public sealed class GameCatalog
             Tagline = Clean(fields.Tagline, _options.MaxGameTaglineLength),
             Description = CleanText(fields.Description, _options.MaxGameDescriptionLength),
             Tags = CleanTags(fields.Tags),
+            ExternalUrl = CleanExternalUrl(fields.ExternalUrl),
             CreatedMs = now,
             UpdatedMs = now,
         };
@@ -201,6 +210,7 @@ public sealed class GameCatalog
                 : game.Description,
             Tags = fields.Tags != null ? CleanTags(fields.Tags) : game.Tags,
             Slug = fields.Slug != null ? UniqueSlug(fields.Slug, game.Title, game.Id, game.Id) : game.Slug,
+            ExternalUrl = fields.ExternalUrl != null ? CleanExternalUrl(fields.ExternalUrl) : game.ExternalUrl,
             UpdatedMs = NowMs(),
         };
         view = Save(view with { Game = updated });
@@ -413,6 +423,8 @@ public sealed class GameCatalog
             CoverUrl = view.Cover is { } cover ? MediaPath(cover) : string.Empty,
             HeaderUrl = view.Header is { } header ? MediaPath(header) : string.Empty,
             Screenshots = view.Screenshots.Select(MediaPath).ToList(),
+            ExternalUrl = game.ExternalUrl,
+            Clicks = ClicksOf(game.Id),
         };
     }
 
@@ -455,6 +467,26 @@ public sealed class GameCatalog
         if (clean.Length == 0)
             throw new GameRequestException(400, "bad_title", "A game needs a title");
         return clean;
+    }
+
+    /// <summary>
+    /// A link game's address: absolute https, no user name / password in it, ≤ MaxGameUrl;
+    /// empty clears it. The portal never fetches it.
+    /// </summary>
+    private string CleanExternalUrl(string? value)
+    {
+        var url = (value ?? string.Empty).Trim();
+        if (url.Length == 0)
+            return string.Empty;
+        if (url.Length > _options.MaxGameUrl
+            || url.Any(char.IsControl)
+            || !Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || uri.Scheme != Uri.UriSchemeHttps
+            || uri.UserInfo.Length > 0
+            || uri.Host.Length == 0)
+            throw new GameRequestException(400, "bad_url",
+                $"A game's address is an absolute https:// URL without a login in it, at most {_options.MaxGameUrl} characters");
+        return url;
     }
 
     private static string Clean(string? value, int maxLength) => InputSanitizer.Clean(value ?? string.Empty, maxLength).Trim();

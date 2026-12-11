@@ -281,6 +281,64 @@ public class GameAnalyticsTests
         Assert.Equal([new NamedCount("1", 1), new NamedCount("2", 1)], stats.Levels);
     }
 
+    [Fact]
+    public async Task Clicks_on_a_link_games_play_are_counted_apart_from_launches_and_plays()
+    {
+        using var db = new TempDatabase();
+        string gameId, ordinaryId, draftId;
+        await using (var h = NewHarness(db.Path))
+        {
+            var (boss, bossId) = await Join(h, "Boss", "boss");
+            var (alice, _) = await Join(h, "Alice");
+            var anonymous = await h.Connect();
+            Clock clock;
+            (ordinaryId, clock) = await PublishedGame(h, bossId);
+            (gameId, draftId) = await h.Server.RunOnTickAsync(() =>
+            {
+                var catalog = h.Service<GameCatalog>();
+                var admin = h.Service<UserDirectory>().FindById(bossId)!;
+                var link = catalog.Create(admin, new GameFields("Elsewhere", ExternalUrl: "https://elsewhere.example/play"));
+                catalog.SetPublic(admin, link.Id, true);
+                var draft = catalog.Create(admin, new GameFields("Hidden link", ExternalUrl: "https://hidden.example"));
+                return (link.Id, draft.Id);
+            });
+
+            await h.Request(alice, new GameClickRequest { GameId = gameId, Source = "catalog" });
+            await h.Request(alice, new GameClickRequest { GameId = gameId, Source = "catalog" }); // a double click
+            Assert.Equal(1, Counters(h, gameId).Clicks);
+            clock.Now += 10_000;
+            await h.Request(alice, new GameClickRequest { GameId = gameId, Source = "catalog" });
+            await h.Request(anonymous, new GameClickRequest { GameId = gameId, Source = "link", VisitorId = "visitor-0123456789abcdef" });
+            Assert.Equal(new StoredGameCounters(gameId, 0, 0, 0, 0, 3), Counters(h, gameId));
+
+            // Not counted: the game's own people, a draft for an outsider, a game that is not a link.
+            await h.Request(boss, new GameClickRequest { GameId = gameId, Source = "catalog" });
+            await h.Request(alice, new GameClickRequest { GameId = draftId, Source = "link" });
+            await h.Request(alice, new GameClickRequest { GameId = ordinaryId, Source = "catalog" });
+            Assert.Equal(3, Counters(h, gameId).Clicks);
+            Assert.Equal(0, Counters(h, draftId).Clicks);
+            Assert.Equal(0, Counters(h, ordinaryId).Clicks);
+
+            await TestSupport.WaitUntil(() => h.Events<GameCatalogEvent>(alice).LastOrDefault()?.Games
+                .FirstOrDefault(g => g.Id == gameId)?.Clicks == 3);
+            var info = h.Events<GameCatalogEvent>(alice).Last().Games.Single(g => g.Id == gameId);
+            Assert.Equal(("https://elsewhere.example/play", 0u), (info.ExternalUrl, info.Plays));
+
+            await h.Storage.FlushAsync();
+            var stats = await Query(h, gameId);
+            var day = Assert.Single(stats.Days);
+            Assert.Equal((3L, 0L, 0L), (day.Clicks, day.Launches, day.Plays));
+            var portal = await Query(h, string.Empty);
+            Assert.Equal(3L, portal.Games.Single(g => g.GameId == gameId).Clicks);
+        }
+        await using (var h = NewHarness(db.Path))
+        {
+            Assert.Equal(3, Counters(h, gameId).Clicks);
+            var (alice, _) = await Join(h, "Alice");
+            Assert.Equal(3u, h.Events<GameCatalogEvent>(alice).Last().Games.Single(g => g.Id == gameId).Clicks);
+        }
+    }
+
     private static Task<GameStatsData> Query(ServerHarness h, string gameId, long sinceMs = 0)
     {
         var done = new TaskCompletionSource<GameStatsData>(TaskCreationOptions.RunContinuationsAsynchronously);

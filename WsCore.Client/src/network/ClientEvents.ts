@@ -196,6 +196,13 @@ export interface PortalGame {
   coverUrl: string;
   headerUrl: string;
   screenshots: string[];
+  /**
+   * A link game: «Играть» opens this https address in a new tab (it wins over the build);
+   * '' = an ordinary game.
+   */
+  externalUrl: string;
+  /** A link game's clicks on «Играть» (the game's own people excluded). */
+  clicks: number;
 }
 
 /** One of our API tokens (the token itself is never shown again after creation). */

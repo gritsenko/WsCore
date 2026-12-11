@@ -6,6 +6,7 @@ using Game.ServerLogic.Connection.Events;
 using Game.ServerLogic.Presence.Events;
 using Game.ServerLogic.Presence.Requests;
 using Game.ServerLogic.GameState.Events;
+using Game.ServerLogic.Games.Events;
 using Game.ServerLogic.GameState.Events.GameTickStateUpdateEventData;
 using Game.ServerLogic.Rooms.Events;
 using MemoryPack;
@@ -181,5 +182,25 @@ public class ProtocolWireFormatTests
         byte[] expected = [5, 232, 3, 0, 0, 1, 0, 0, 0, 4, 7, 0, 0, 0, 0, 0, 192, 63, 0, 0, 0, 192, 1, 1, 0, 0,
             0, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 3, 7, 0, 0, 0, 9, 0, 0, 0, 50, 0, 0, 0];
         Assert.Equal(expected, MemoryPackSerializer.Serialize(tick));
+    }
+
+    [Fact]
+    public void GameInfo_with_a_link_games_fields_matches_the_ts_sample()
+    {
+        // The same bytes are pinned in WsCore.Client's protocol.test.ts.
+        var info = new GameInfo
+        {
+            Id = "g", Slug = "s", Title = "t", IsPublic = true, RoomId = "r", OwnerUserId = 1,
+            ExternalUrl = "https://x.io", Clicks = 7,
+        };
+        byte[] expected =
+        [
+            20, 254, 255, 255, 255, 1, 0, 0, 0, 103, 254, 255, 255, 255, 1, 0, 0, 0, 115, 254, 255,
+            255, 255, 1, 0, 0, 0, 116, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 254, 255, 255, 255, 1,
+            0, 0, 0, 114, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 243, 255, 255, 255,
+            12, 0, 0, 0, 104, 116, 116, 112, 115, 58, 47, 47, 120, 46, 105, 111, 7, 0, 0, 0
+        ];
+        Assert.Equal(expected, MemoryPackSerializer.Serialize(info));
     }
 }

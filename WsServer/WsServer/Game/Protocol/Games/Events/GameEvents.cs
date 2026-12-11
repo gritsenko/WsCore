@@ -58,6 +58,13 @@ public partial class GameInfo
     public string HeaderUrl { get; set; } = string.Empty;
     [MemoryPackAllowSerialize]
     public List<string> Screenshots { get; set; } = new();
+    /// <summary>
+    /// A link game: "Play" opens this https address in a new tab (it wins over
+    /// <see cref="PlayUrl"/>); empty = an ordinary game. New fields go to the end only.
+    /// </summary>
+    public string ExternalUrl { get; set; } = string.Empty;
+    /// <summary>A link game's clicks on "Play" (authors excluded).</summary>
+    public uint Clicks { get; set; }
 }
 
 /// <summary>

@@ -11,6 +11,8 @@ export interface StatsDay {
   plays: number;
   activeMs: number;
   players: number;
+  /** Clicks on a link game's «Играть». */
+  clicks: number;
 }
 
 export interface NamedCount {
@@ -27,12 +29,19 @@ export interface GameRow {
   plays: number;
   activeMs: number;
   players: number;
+  clicks: number;
 }
 
 export interface GameStats {
   gameId: string | null;
   days: number;
-  totals: { views: number; launches: number; plays: number; activeMs: number } | null;
+  totals: {
+    views: number;
+    launches: number;
+    plays: number;
+    activeMs: number;
+    clicks: number;
+  } | null;
   sessions: {
     sessions: number;
     medianMs: number;
@@ -57,7 +66,9 @@ export function fillDays(daily: StatsDay[], days: number, today: Date): StatsDay
   const end = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
   for (let i = days - 1; i >= 0; i--) {
     const day = new Date(end - i * 86_400_000).toISOString().slice(0, 10);
-    out.push(byDay.get(day) ?? { day, views: 0, launches: 0, plays: 0, activeMs: 0, players: 0 });
+    out.push(
+      byDay.get(day) ?? { day, views: 0, launches: 0, plays: 0, activeMs: 0, players: 0, clicks: 0 }
+    );
   }
   return out;
 }
@@ -68,6 +79,7 @@ export function sumDays(days: StatsDay[]): {
   launches: number;
   plays: number;
   activeMs: number;
+  clicks: number;
 } {
   return days.reduce(
     (s, d) => ({
@@ -75,8 +87,9 @@ export function sumDays(days: StatsDay[]): {
       launches: s.launches + d.launches,
       plays: s.plays + d.plays,
       activeMs: s.activeMs + d.activeMs,
+      clicks: s.clicks + d.clicks,
     }),
-    { views: 0, launches: 0, plays: 0, activeMs: 0 }
+    { views: 0, launches: 0, plays: 0, activeMs: 0, clicks: 0 }
   );
 }
 
@@ -131,7 +144,7 @@ export function parseStats(json: any): GameStats {
   return {
     gameId: json?.gameId ?? null,
     days: Number(json?.days) || 30,
-    totals: json?.totals ?? null,
+    totals: json?.totals ? { ...json.totals, clicks: Number(json.totals.clicks) || 0 } : null,
     sessions: json?.sessions ?? {
       sessions: 0,
       medianMs: 0,
@@ -142,11 +155,12 @@ export function parseStats(json: any): GameStats {
     },
     players: Number(json?.players) || 0,
     returningPlayers: Number(json?.returningPlayers) || 0,
-    daily: list<StatsDay>(json?.daily),
+    // A server from before link games sends no clicks.
+    daily: list<StatsDay>(json?.daily).map(d => ({ ...d, clicks: Number(d.clicks) || 0 })),
     events: list<NamedCount>(json?.events),
     levels: list<NamedCount>(json?.levels),
     sources: list<NamedCount>(json?.sources),
-    games: list<GameRow>(json?.games),
+    games: list<GameRow>(json?.games).map(g => ({ ...g, clicks: Number(g.clicks) || 0 })),
   };
 }
 

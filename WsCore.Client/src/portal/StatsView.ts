@@ -1,5 +1,5 @@
 import { barChart, barList, lineChart } from './Charts';
-import { countOf, plays } from './PortalUI';
+import { clicks, countOf, plays } from './PortalUI';
 import {
   compact,
   duration,
@@ -21,6 +21,8 @@ const PERIODS = [7, 30, 90];
 export interface StatsViewOptions {
   /** A game's numbers, or the whole portal's (with its table of games). */
   scope: 'game' | 'portal';
+  /** A link game's numbers: views and clicks only (it is played on its own site). */
+  isLink?: boolean;
   load(days: number): Promise<GameStats>;
   onOpenGame?(slug: string): void;
   /** Today (tests pin it). */
@@ -103,6 +105,10 @@ export default class StatsView {
   }
 
   private render(stats: GameStats): void {
+    if (this.options.isLink) {
+      this.renderLink(stats);
+      return;
+    }
     const days = fillDays(stats.daily, this.days, this.options.now?.() ?? new Date());
     const sum = sumDays(days);
     const labels = days.map(d => shortDay(d.day));
@@ -127,11 +133,13 @@ export default class StatsView {
       );
     }
     parts.push(tiles);
+    // Link games' clicks (portal-wide): their own tile, never mixed into plays.
+    if (sum.clicks) tiles.appendChild(tile('Переходы', compact(sum.clicks), 'на сайты игр-ссылок'));
     if (stats.totals)
       parts.push(
         div(
           'stats-hint',
-          `За всё время: ${countOf(stats.totals.views, 'просмотр', 'просмотра', 'просмотров')} · ${countOf(stats.totals.launches, 'запуск', 'запуска', 'запусков')} · ${plays(stats.totals.plays)} · ${duration(stats.totals.activeMs)} в игре`
+          `За всё время: ${countOf(stats.totals.views, 'просмотр', 'просмотра', 'просмотров')} · ${countOf(stats.totals.launches, 'запуск', 'запуска', 'запусков')} · ${plays(stats.totals.plays)} · ${duration(stats.totals.activeMs)} в игре${stats.totals.clicks ? ` · ${clicks(stats.totals.clicks)}` : ''}`
         )
       );
 
@@ -153,6 +161,15 @@ export default class StatsView {
           'Игроки по дням',
           labels,
           [{ name: 'Игроки', color: C1, values: days.map(d => d.players) }],
+          compact
+        )
+      );
+    if (sum.clicks)
+      parts.push(
+        lineChart(
+          'Переходы по дням',
+          labels,
+          [{ name: 'Переходы', color: C1, values: days.map(d => d.clicks) }],
           compact
         )
       );
@@ -211,11 +228,54 @@ export default class StatsView {
     this.body.replaceChildren(...parts);
   }
 
+  /** A link game: it is played elsewhere, so only its page views and the clicks on «Играть». */
+  private renderLink(stats: GameStats): void {
+    const days = fillDays(stats.daily, this.days, this.options.now?.() ?? new Date());
+    const sum = sumDays(days);
+    const labels = days.map(d => shortDay(d.day));
+    const tiles = div('stats-tiles');
+    tiles.append(
+      tile('Переходы', compact(sum.clicks), 'нажали «Играть ↗»'),
+      tile('Просмотры', compact(sum.views), `в переход: ${percent(sum.clicks, sum.views)}`)
+    );
+    const parts: HTMLElement[] = [tiles];
+    if (stats.totals)
+      parts.push(
+        div(
+          'stats-hint',
+          `За всё время: ${countOf(stats.totals.views, 'просмотр', 'просмотра', 'просмотров')} · ${clicks(stats.totals.clicks)}. Игра живёт на своём сайте: партии и время в игре там не видны.`
+        )
+      );
+    parts.push(
+      lineChart(
+        'По дням',
+        labels,
+        [
+          { name: 'Просмотры', color: C1, values: days.map(d => d.views) },
+          { name: 'Переходы', color: C2, values: days.map(d => d.clicks) },
+        ],
+        compact
+      )
+    );
+    const grid = div('stats-grid');
+    grid.appendChild(
+      barList(
+        'Откуда открывают страницу',
+        stats.sources.map(x => ({ name: SOURCE_NAMES[x.name] ?? x.name, value: x.count })),
+        C1,
+        compact,
+        'Пока никто.'
+      )
+    );
+    parts.push(grid);
+    this.body.replaceChildren(...parts);
+  }
+
   private gamesTable(stats: GameStats): HTMLElement {
     const box = div('chart-card');
     box.appendChild(div('chart-title', 'Игры за период'));
     if (stats.games.length === 0) {
-      box.appendChild(div('chart-empty', 'Пока ни одной партии.'));
+      box.appendChild(div('chart-empty', 'Пока ни одной партии и ни одного перехода.'));
       return box;
     }
     const table = document.createElement('table');
@@ -229,6 +289,7 @@ export default class StatsView {
       'Просмотры',
       'Просмотр → партия',
       'Время',
+      'Переходы',
     ]) {
       const th = document.createElement('th');
       th.textContent = h;
@@ -254,6 +315,7 @@ export default class StatsView {
         compact(g.views),
         percent(g.plays, g.views),
         duration(g.activeMs),
+        compact(g.clicks),
       ])
         row.insertCell().textContent = v;
     }
@@ -271,7 +333,7 @@ export default class StatsView {
     const table = document.createElement('table');
     table.className = 'stats-table';
     const head = table.createTHead().insertRow();
-    for (const h of ['День', 'Просмотры', 'Запуски', 'Партии', 'Игроки', 'Время']) {
+    for (const h of ['День', 'Просмотры', 'Запуски', 'Партии', 'Игроки', 'Время', 'Переходы']) {
       const th = document.createElement('th');
       th.textContent = h;
       head.appendChild(th);
@@ -286,6 +348,7 @@ export default class StatsView {
         compact(d.plays),
         compact(d.players),
         duration(d.activeMs),
+        compact(d.clicks),
       ])
         row.insertCell().textContent = v;
     }

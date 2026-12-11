@@ -94,6 +94,7 @@ public sealed class AgentTools(IHttpContextAccessor http, IServiceProvider servi
             id = g.Id, slug = g.Game.Slug, title = g.Game.Title,
             visibility = g.Game.IsPublic ? "public" : "team",
             releaseId = g.Current?.No, version = g.Current?.Version,
+            externalUrl = g.Game.ExternalUrl,
             pageUrl = Catalog.PageUrl(g.Game),
         }).ToList());
 
@@ -121,21 +122,26 @@ public sealed class AgentTools(IHttpContextAccessor http, IServiceProvider servi
 
     [McpServerTool(Name = "create_project"), Description(
         "Start a game. It is a DRAFT (seen by its owner and server admins) until set_visibility('public'). " +
-        "scope: 'personal' or empty (TOX has no crews, studios or jams).")]
+        "scope: 'personal' or empty (TOX has no crews, studios or jams). " + ExternalUrlHelp)]
     public Task<object> CreateProject(string title, string? scope = null, string? tagline = null,
-        string? description = null, List<string>? tags = null, string? teamId = null)
+        string? description = null, List<string>? tags = null, string? teamId = null, string? externalUrl = null)
     {
         if (!string.IsNullOrEmpty(scope) && scope != "personal" || !string.IsNullOrEmpty(teamId))
             throw new McpException("TOX has only personal games: use scope 'personal' (see list_scopes)");
-        return AsUser<object>(u => GamesHttp.ToDto(Catalog, Catalog.Create(u, new GameFields(title, tagline, description, tags))));
+        return AsUser<object>(u => GamesHttp.ToDto(Catalog, Catalog.Create(u,
+            new GameFields(title, tagline, description, tags, ExternalUrl: externalUrl))));
     }
 
+    private const string ExternalUrlHelp =
+        "externalUrl: a link game — Play opens this https address in a new tab instead of a hosted build; \"\" clears it.";
+
     [McpServerTool(Name = "update_project"), Description(
-        "Write the text fields of a game. ONLY the fields named are written; anything omitted stays as it is.")]
+        "Write the text fields of a game. ONLY the fields named are written; anything omitted stays as it is. " +
+        ExternalUrlHelp)]
     public Task<object> UpdateProject(string projectId, string? title = null, string? tagline = null,
-        string? description = null, List<string>? tags = null)
+        string? description = null, List<string>? tags = null, string? externalUrl = null)
         => AsUser<object>(u => GamesHttp.ToDto(Catalog, Catalog.Update(u, Editable(u, projectId).Id,
-            new GameFields(title, tagline, description, tags))));
+            new GameFields(title, tagline, description, tags, ExternalUrl: externalUrl))));
 
     [McpServerTool(Name = "set_visibility"), Description(
         "Who may see the game: 'public' (everyone; it appears in the catalog) or 'team' (back to a draft: " +

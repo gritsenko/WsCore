@@ -177,7 +177,9 @@ public sealed class SqliteChatStorage : IChatStorage
     //       game's player key; city_players — by tox user — is no longer read).
     //  14 — Voxel City's stadium: city_live_players.weapons / armor / gun_ammo / rockets /
     //       mines / races / race_wins.
-    private const int SchemaVersion = 14;
+    //  15 — link games: games.external_url, games.clicks_total, game_daily.clicks (a click
+    //       on a link game's "Play"; game_hits.kind 'click').
+    private const int SchemaVersion = 15;
 
     private void MigrateUsers()
     {
@@ -429,6 +431,15 @@ public sealed class SqliteChatStorage : IChatStorage
                 if (!HasColumn("city_live_players", column))
                     Execute($"ALTER TABLE city_live_players ADD COLUMN {column} {definition};");
         }
+        if (version < 15)
+        {
+            if (!HasColumn("games", "external_url"))
+                Execute("ALTER TABLE games ADD COLUMN external_url TEXT NOT NULL DEFAULT '';");
+            if (!HasColumn("games", "clicks_total"))
+                Execute("ALTER TABLE games ADD COLUMN clicks_total INTEGER NOT NULL DEFAULT 0;");
+            if (!HasColumn("game_daily", "clicks"))
+                Execute("ALTER TABLE game_daily ADD COLUMN clicks INTEGER NOT NULL DEFAULT 0;");
+        }
         Execute($"PRAGMA user_version = {SchemaVersion};");
         tx.Commit();
 
@@ -577,7 +588,7 @@ public sealed class SqliteChatStorage : IChatStorage
         {
             cmd.CommandText = """
                 SELECT id, slug, owner_user_id, title, tagline, description, tags, is_public,
-                       created_ms, updated_ms, next_release_no FROM games;
+                       created_ms, updated_ms, next_release_no, external_url FROM games;
                 """;
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
@@ -591,6 +602,7 @@ public sealed class SqliteChatStorage : IChatStorage
                     CreatedMs = reader.GetInt64(8),
                     UpdatedMs = reader.GetInt64(9),
                     NextReleaseNo = (uint)reader.GetInt64(10),
+                    ExternalUrl = reader.GetString(11),
                 });
             }
         }
@@ -620,12 +632,12 @@ public sealed class SqliteChatStorage : IChatStorage
         var gameCounters = new List<StoredGameCounters>();
         using (var cmd = _db.CreateCommand())
         {
-            cmd.CommandText = "SELECT id, views_total, launches_total, plays_total, active_ms_total FROM games;";
+            cmd.CommandText = "SELECT id, views_total, launches_total, plays_total, active_ms_total, clicks_total FROM games;";
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
                 gameCounters.Add(new StoredGameCounters(reader.GetString(0), reader.GetInt64(1), reader.GetInt64(2),
-                    reader.GetInt64(3), reader.GetInt64(4)));
+                    reader.GetInt64(3), reader.GetInt64(4), reader.GetInt64(5)));
             }
         }
 
@@ -860,16 +872,16 @@ public sealed class SqliteChatStorage : IChatStorage
         _upsertGame = _db.CreateCommand();
         _upsertGame.CommandText = """
             INSERT INTO games(id, slug, owner_user_id, title, tagline, description, tags, is_public,
-                created_ms, updated_ms, next_release_no)
-            VALUES($id, $slug, $owner, $title, $tagline, $description, $tags, $public, $created, $updated, $next)
+                created_ms, updated_ms, next_release_no, external_url)
+            VALUES($id, $slug, $owner, $title, $tagline, $description, $tags, $public, $created, $updated, $next, $url)
             ON CONFLICT(id) DO UPDATE SET
                 slug = excluded.slug, owner_user_id = excluded.owner_user_id, title = excluded.title,
                 tagline = excluded.tagline, description = excluded.description, tags = excluded.tags,
                 is_public = excluded.is_public, updated_ms = excluded.updated_ms,
-                next_release_no = excluded.next_release_no;
+                next_release_no = excluded.next_release_no, external_url = excluded.external_url;
             """;
         AddParameters(_upsertGame, "$id", "$slug", "$owner", "$title", "$tagline", "$description", "$tags", "$public",
-            "$created", "$updated", "$next");
+            "$created", "$updated", "$next", "$url");
         _upsertGameRelease = _db.CreateCommand();
         _upsertGameRelease.CommandText = """
             INSERT OR REPLACE INTO game_releases(game_id, no, version, notes, author_user_id, created_ms, entry_path, files, bytes)
@@ -1124,6 +1136,7 @@ public sealed class SqliteChatStorage : IChatStorage
                         _upsertGame.Parameters[8].Value = g.CreatedMs;
                         _upsertGame.Parameters[9].Value = g.UpdatedMs;
                         _upsertGame.Parameters[10].Value = (long)g.NextReleaseNo;
+                        _upsertGame.Parameters[11].Value = g.ExternalUrl;
                         _upsertGame.ExecuteNonQuery();
                         break;
                     case SaveGameReleaseOp(var r):
@@ -1191,8 +1204,9 @@ public sealed class SqliteChatStorage : IChatStorage
                     case SaveGameCountersOp(var c):
                         Exec("""
                             UPDATE games SET views_total = $v, launches_total = $l, plays_total = $p,
-                                active_ms_total = $a WHERE id = $id;
-                            """, ("$id", c.GameId), ("$v", c.Views), ("$l", c.Launches), ("$p", c.Plays), ("$a", c.ActiveMs));
+                                active_ms_total = $a, clicks_total = $k WHERE id = $id;
+                            """, ("$id", c.GameId), ("$v", c.Views), ("$l", c.Launches), ("$p", c.Plays), ("$a", c.ActiveMs),
+                            ("$k", c.Clicks));
                         break;
                     case SavePlaySessionOp(var ps):
                         Exec("""
@@ -1223,14 +1237,14 @@ public sealed class SqliteChatStorage : IChatStorage
                         break;
                     case AddGameDailyOp(var d):
                         Exec("""
-                            INSERT INTO game_daily(game_id, day, views, launches, plays, active_ms, new_players)
-                            VALUES($g, $day, $v, $l, $p, $a, $n)
+                            INSERT INTO game_daily(game_id, day, views, launches, plays, active_ms, new_players, clicks)
+                            VALUES($g, $day, $v, $l, $p, $a, $n, $k)
                             ON CONFLICT(game_id, day) DO UPDATE SET
                                 views = views + excluded.views, launches = launches + excluded.launches,
                                 plays = plays + excluded.plays, active_ms = active_ms + excluded.active_ms,
-                                new_players = new_players + excluded.new_players;
+                                new_players = new_players + excluded.new_players, clicks = clicks + excluded.clicks;
                             """, ("$g", d.GameId), ("$day", d.Day), ("$v", d.Views), ("$l", d.Launches), ("$p", d.Plays),
-                            ("$a", d.ActiveMs), ("$n", d.NewPlayers));
+                            ("$a", d.ActiveMs), ("$n", d.NewPlayers), ("$k", d.Clicks));
                         break;
                     case QueryGameStatsOp gs:
                         gs.Result = SelectGameStats(gs.GameId, gs.SinceMs);
@@ -1439,10 +1453,10 @@ public sealed class SqliteChatStorage : IChatStorage
             FROM game_play_sessions WHERE {gameFilter} AND own = 0 AND started_ms >= $since GROUP BY d;
             """, r => (r.GetString(0), r.GetInt64(1)), args).ToDictionary(x => x.Item1, x => x.Item2);
         var days = Select("""
-            SELECT day, views, launches, plays, active_ms FROM game_daily
+            SELECT day, views, launches, plays, active_ms, clicks FROM game_daily
             WHERE game_id = $g AND day >= $sinceDay ORDER BY day;
             """, r => new GameDay(r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4),
-                playersByDay.GetValueOrDefault(r.GetString(0))), args);
+                playersByDay.GetValueOrDefault(r.GetString(0)), r.GetInt64(5)), args);
 
         var sessions = Select($"""
             SELECT active_ms FROM game_play_sessions WHERE {gameFilter} AND own = 0 AND started_ms >= $since
@@ -1484,10 +1498,10 @@ public sealed class SqliteChatStorage : IChatStorage
                 WHERE own = 0 AND started_ms >= $since GROUP BY game_id;
                 """, r => (r.GetString(0), r.GetInt64(1)), args).ToDictionary(x => x.Item1, x => x.Item2);
             games = Select("""
-                SELECT game_id, SUM(views), SUM(launches), SUM(plays), SUM(active_ms) FROM game_daily
-                WHERE game_id <> '' AND day >= $sinceDay GROUP BY game_id ORDER BY SUM(plays) DESC;
+                SELECT game_id, SUM(views), SUM(launches), SUM(plays), SUM(active_ms), SUM(clicks) FROM game_daily
+                WHERE game_id <> '' AND day >= $sinceDay GROUP BY game_id ORDER BY SUM(plays) + SUM(clicks) DESC;
                 """, r => new GamePeriod(r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4),
-                    playersByGame.GetValueOrDefault(r.GetString(0))), args);
+                    playersByGame.GetValueOrDefault(r.GetString(0)), r.GetInt64(5)), args);
         }
         return new GameStatsData(days, sessions, players, returning, events, levels, sources) { Games = games };
     }

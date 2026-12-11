@@ -31,6 +31,8 @@ export default class GamesApi {
       description?: string;
       tags?: string[];
       slug?: string;
+      /** A link game's https address; '' makes it an ordinary game again. */
+      externalUrl?: string;
     }
   ): Promise<unknown> {
     return this.call('PATCH', `/api/games/${id}`, JSON.stringify(fields), 'application/json');

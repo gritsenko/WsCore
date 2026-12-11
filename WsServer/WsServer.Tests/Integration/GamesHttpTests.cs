@@ -285,6 +285,32 @@ public sealed class GamesHttpTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_link_game_is_made_by_patch_and_counts_clicks_in_its_stats()
+    {
+        var (_, created) = await Send(Api(HttpMethod.Post, "/api/games", _adminToken, new { title = "Link test" }));
+        var id = created.GetProperty("id").GetString()!;
+        Assert.Equal("", created.GetProperty("externalUrl").GetString());
+
+        var (bad, refused) = await Send(Api(HttpMethod.Patch, $"/api/games/{id}", _adminToken,
+            new { externalUrl = "http://elsewhere.example" }));
+        Assert.Equal(HttpStatusCode.BadRequest, bad);
+        Assert.Equal("bad_url", refused.GetProperty("error").GetString());
+
+        var (ok, patched) = await Send(Api(HttpMethod.Patch, $"/api/games/{id}", _adminToken,
+            new { externalUrl = "https://elsewhere.example/" }));
+        Assert.Equal(HttpStatusCode.OK, ok);
+        Assert.Equal("https://elsewhere.example/", patched.GetProperty("externalUrl").GetString());
+        Assert.Equal(0, patched.GetProperty("clicks").GetInt64());
+        Assert.Equal("Link test", patched.GetProperty("title").GetString());
+
+        var (_, stats) = await Send(Api(HttpMethod.Get, $"/api/games/{id}/stats", _adminToken));
+        Assert.Equal(0, stats.GetProperty("totals").GetProperty("clicks").GetInt64());
+
+        var (_, cleared) = await Send(Api(HttpMethod.Patch, $"/api/games/{id}", _adminToken, new { externalUrl = "" }));
+        Assert.Equal("", cleared.GetProperty("externalUrl").GetString());
+    }
+
+    [Fact]
     public async Task Whoami_tells_who_the_token_acts_as()
     {
         var (status, me) = await Send(Api(HttpMethod.Get, "/api/me", _adminToken));

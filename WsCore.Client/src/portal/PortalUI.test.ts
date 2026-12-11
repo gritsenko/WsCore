@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { countOf, plays } from './PortalUI';
+import { clicks, countOf, plays } from './PortalUI';
 
 describe('plays', () => {
   it('words the count in Russian', () => {
@@ -21,5 +21,14 @@ describe('countOf', () => {
     expect(countOf(1, 'игрок', 'игрока', 'игроков')).toBe('1 игрок');
     expect(countOf(3, 'игрок', 'игрока', 'игроков')).toBe('3 игрока');
     expect(countOf(14, 'игрок', 'игрока', 'игроков')).toBe('14 игроков');
+  });
+});
+
+describe('clicks', () => {
+  it("words a link game's clicks", () => {
+    expect(clicks(1)).toBe('1 переход');
+    expect(clicks(3)).toBe('3 перехода');
+    expect(clicks(12)).toBe('12 переходов');
+    expect(clicks(1250)).toBe('1,3 тыс. переходов');
   });
 });

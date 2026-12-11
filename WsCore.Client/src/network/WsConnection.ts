@@ -83,6 +83,7 @@ export enum ClientMessageType {
   LeaderboardRequest = 156,
   LeaderboardConfigRequest = 157,
   SetLeaderboardHiddenRequest = 158,
+  GameClickRequest = 159,
   GetRoomListRequest = 250,
   JoinRoomRequest = 251,
 }
@@ -161,6 +162,7 @@ import { CreateApiTokenRequest } from './protocol/CreateApiTokenRequest';
 import { RevokeApiTokenRequest } from './protocol/RevokeApiTokenRequest';
 import { ListApiTokensRequest } from './protocol/ListApiTokensRequest';
 import { GameViewRequest } from './protocol/GameViewRequest';
+import { GameClickRequest } from './protocol/GameClickRequest';
 import { GamePlayBeatRequest } from './protocol/GamePlayBeatRequest';
 import { GamePlayEventsRequest } from './protocol/GamePlayEventsRequest';
 import { GamePlayEventData } from './protocol/GamePlayEventData';
@@ -872,6 +874,15 @@ export default class WsConnection<T extends IPlayer = IPlayer> implements Server
     request.source = source;
     request.visitorId = visitorId;
     this.sendMessage(ClientMessageType.GameViewRequest, GameViewRequest.serialize(request));
+  }
+
+  /** «Играть» pressed on a link game (it opens on its own site): a click, never a launch. */
+  sendGameClickRequest(gameId: string, source: string, visitorId: string): void {
+    const request = new GameClickRequest();
+    request.gameId = gameId;
+    request.source = source;
+    request.visitorId = visitorId;
+    this.sendMessage(ClientMessageType.GameClickRequest, GameClickRequest.serialize(request));
   }
 
   sendGamePlayBeatRequest(beat: {

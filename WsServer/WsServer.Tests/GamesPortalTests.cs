@@ -197,6 +197,65 @@ public class GamesPortalTests
     }
 
     [Fact]
+    public async Task A_link_games_address_is_validated_kept_and_cleared()
+    {
+        using var db = new TempDatabase();
+        string gameId;
+        await using (var h = NewHarness(db.Path))
+        {
+            var (boss, bossId) = await Join(h, "Boss", "boss");
+            var (alice, _) = await Join(h, "Alice");
+            var game = await OnTick(h, (c, u) => c.Create(u,
+                new GameFields("Elsewhere", ExternalUrl: "  https://elsewhere.example/play?x=1  ")), bossId);
+            gameId = game.Id;
+            Assert.Equal("https://elsewhere.example/play?x=1", game.Game.ExternalUrl);
+            Assert.True(game.IsLink);
+
+            // A link game without a single release may be published.
+            await OnTick(h, (c, u) => c.SetPublic(u, gameId, true), bossId);
+            await h.Settle();
+            var info = Assert.Single(Catalog(h, alice));
+            Assert.Equal(("https://elsewhere.example/play?x=1", 0u, ""), (info.ExternalUrl, info.ReleaseNo, info.PlayUrl));
+
+            foreach (var bad in new[]
+                     {
+                         "http://elsewhere.example", "elsewhere.example", "javascript:alert(1)", "/games/x",
+                         "https://user:secret@elsewhere.example/", "https://elsewhere.example/" + new string('a', 600),
+                     })
+            {
+                var refused = await Assert.ThrowsAsync<GameRequestException>(() =>
+                    OnTick(h, (c, u) => c.Update(u, gameId, new GameFields(ExternalUrl: bad)), bossId));
+                Assert.Equal(("bad_url", 400), (refused.Code, refused.Status));
+            }
+            // Other fields leave the address alone.
+            var edited = await OnTick(h, (c, u) => c.Update(u, gameId, new GameFields(Tagline: "edited")), bossId);
+            Assert.Equal("https://elsewhere.example/play?x=1", edited.Game.ExternalUrl);
+
+            // The address wins over a release: both are kept, the page plays the address.
+            var r = await OnTick(h, (c, u) => c.ReserveRelease(u, gameId), bossId);
+            await OnTick(h, (c, u) => c.CommitRelease(u, gameId, r.No, new UnpackedBuild("index.html", 1, 1, []), "1.0", null), bossId);
+            await h.Settle();
+            info = Assert.Single(Catalog(h, alice));
+            Assert.Equal(("https://elsewhere.example/play?x=1", 1u), (info.ExternalUrl, info.ReleaseNo));
+            Assert.NotEmpty(info.PlayUrl);
+            await h.Storage.FlushAsync();
+        }
+        await using (var h = NewHarness(db.Path))
+        {
+            var (_, bossId) = await Join(h, "Boss"); // the same key: the claimed admin
+            Assert.Equal("https://elsewhere.example/play?x=1", h.Service<GameCatalog>().Find(gameId)!.Game.ExternalUrl);
+
+            // "" makes it an ordinary game again, with its release.
+            var cleared = await OnTick(h, (c, u) => c.Update(u, gameId, new GameFields(ExternalUrl: "")), bossId);
+            Assert.False(cleared.IsLink);
+            Assert.Equal(1u, cleared.Current!.No);
+            await h.Storage.FlushAsync();
+        }
+        await using (var h = NewHarness(db.Path))
+            Assert.Equal(string.Empty, h.Service<GameCatalog>().Find(gameId)!.Game.ExternalUrl);
+    }
+
+    [Fact]
     public async Task The_portal_is_off_without_a_games_origin()
     {
         await using var h = NewHarness(configure: o => o.GamesOrigin = string.Empty);

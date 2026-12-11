@@ -669,6 +669,53 @@ public class SqliteChatStorageTests
     }
 
     [Fact]
+    public void AStadiumDatabase_IsMigratedToLinkGames_KeepingItsGamesAndCounters()
+    {
+        using var db = new TempDatabase();
+        using (var storage = Open(db.Path))
+        {
+            storage.Load(10);
+            storage.SaveGame(new StoredGame("abcdefghij", "chpok", 3, "Chpok") { CreatedMs = 1, UpdatedMs = 2 });
+            storage.SaveGameCounters(new StoredGameCounters("abcdefghij", 5, 4, 3, 2000));
+            storage.AddGameDaily(new GameDailyDelta("abcdefghij", "2026-12-10", 1, 1, 1, 1000));
+            storage.FlushAsync().Wait();
+        }
+        // Back to schema v14 (no link games, no clicks).
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db.Path};Pooling=False"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                ALTER TABLE games DROP COLUMN external_url;
+                ALTER TABLE games DROP COLUMN clicks_total;
+                ALTER TABLE game_daily DROP COLUMN clicks;
+                PRAGMA user_version = 14;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        using (var migrated = Open(db.Path))
+        {
+            var snapshot = migrated.Load(10);
+            var game = Assert.Single(snapshot.Games);
+            Assert.Equal(("Chpok", ""), (game.Title, game.ExternalUrl));
+            Assert.Equal(new StoredGameCounters("abcdefghij", 5, 4, 3, 2000, 0), Assert.Single(snapshot.GameCounters));
+            migrated.SaveGame(game with { ExternalUrl = "https://elsewhere.example/" });
+            migrated.SaveGameCounters(new StoredGameCounters("abcdefghij", 6, 4, 3, 2000, 2));
+            migrated.AddGameDaily(new GameDailyDelta("abcdefghij", "2026-12-10", 0, 0, 0, 0, Clicks: 2));
+            migrated.FlushAsync().Wait();
+        }
+        using var reopened = Open(db.Path);
+        var after = reopened.Load(10);
+        Assert.Equal("https://elsewhere.example/", after.Games.Single().ExternalUrl);
+        Assert.Equal(new StoredGameCounters("abcdefghij", 6, 4, 3, 2000, 2), after.GameCounters.Single());
+        var done = new TaskCompletionSource<GameStatsData>();
+        reopened.QueryGameStats("abcdefghij", 0, d => done.TrySetResult(d));
+        var day = Assert.Single(done.Task.Result.Days);
+        Assert.Equal(("2026-12-10", 1L, 1L, 2L), (day.Day, day.Plays, day.Launches, day.Clicks));
+    }
+
+    [Fact]
     public void Factory_WithoutAPath_OrWithAnUnusablePath_RunsWithoutPersistence()
     {
         using var none = ChatStorageFactory.Create(new GameServerOptions(), NullLogger.Instance);

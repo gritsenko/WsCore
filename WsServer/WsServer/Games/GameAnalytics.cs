@@ -15,7 +15,9 @@ namespace WsServer.Games;
 ///  * <b>attention time</b> — reported by the page (tab visible, window focused, no mock
 ///    ad) and never trusted as is: monotonic, never beyond the wall time the server itself
 ///    saw (+ a little slack), at most <see cref="GameServerOptions.GamePlayMaxSessionHours"/>;
-///  * <b>events</b> the game reports through the bridge, with the jam portal's caps.
+///  * <b>events</b> the game reports through the bridge, with the jam portal's caps;
+///  * <b>clicks</b> — "Play" pressed on a link game (it is played on its own site): counted
+///    like views, never a launch or a play — what happens there is not ours to time.
 /// The game's own people (its owner, server admins) are kept apart: their sessions and
 /// events are stored flagged <c>own</c> and their views and launches are not recorded, so
 /// nobody inflates their own game and nobody's testing shows up as audience.
@@ -39,7 +41,7 @@ public sealed class GameAnalytics
 
     private sealed class Counters
     {
-        public long Views, Launches, Plays, ActiveMs;
+        public long Views, Launches, Plays, ActiveMs, Clicks;
     }
 
     private sealed class LiveSession
@@ -60,6 +62,7 @@ public sealed class GameAnalytics
     private readonly Dictionary<string, LiveSession> _live = new();
     private readonly Dictionary<string, HashSet<string>> _eventNames = new();
     private readonly Dictionary<(uint ClientId, string GameId), long> _lastView = new();
+    private readonly Dictionary<(uint ClientId, string GameId), long> _lastClick = new();
     private long _lastSweepMs;
     private long _lastCountsFlushMs;
     private bool _countsDirty;
@@ -76,15 +79,19 @@ public sealed class GameAnalytics
         _sessions = sessions;
         _logger = logger;
         foreach (var c in snapshot.GameCounters)
-            _counters[c.GameId] = new Counters { Views = c.Views, Launches = c.Launches, Plays = c.Plays, ActiveMs = c.ActiveMs };
+            _counters[c.GameId] = new Counters
+            {
+                Views = c.Views, Launches = c.Launches, Plays = c.Plays, ActiveMs = c.ActiveMs, Clicks = c.Clicks,
+            };
         catalog.PlaysOf = gameId => (uint)Math.Min(uint.MaxValue, _counters.GetValueOrDefault(gameId)?.Plays ?? 0);
+        catalog.ClicksOf = gameId => (uint)Math.Min(uint.MaxValue, _counters.GetValueOrDefault(gameId)?.Clicks ?? 0);
     }
 
     /// <summary>All-time audience counters of a game (authors excluded).</summary>
     public StoredGameCounters CountersOf(string gameId)
     {
         var c = _counters.GetValueOrDefault(gameId) ?? new Counters();
-        return new StoredGameCounters(gameId, c.Views, c.Launches, c.Plays, c.ActiveMs);
+        return new StoredGameCounters(gameId, c.Views, c.Launches, c.Plays, c.ActiveMs, c.Clicks);
     }
 
     /// <summary>Sessions open right now (a diagnostic).</summary>
@@ -106,6 +113,26 @@ public sealed class GameAnalytics
         Count(game.Id).Views++;
         Daily(game.Id, now, views: 1);
         _storage.AppendGameHit(new StoredGameHit(game.Id, "view", user?.Id ?? 0, Visitor(clientId, user, visitorId),
+            CleanSource(source), now));
+        SaveCounters(game.Id);
+    }
+
+    /// <summary>"Play" pressed on a link game: a click (like a view: 5 s apart, authors not counted).</summary>
+    public void Click(uint clientId, string gameId, string source, string visitorId)
+    {
+        if (Resolve(clientId, gameId) is not { } resolved || resolved.Own || !resolved.Game.IsLink)
+            return;
+        var (game, user, _) = resolved;
+        var now = NowMs();
+        var key = (clientId, game.Id);
+        if (_lastClick.TryGetValue(key, out var last) && now - last < ViewCooldownMs)
+            return;
+        _lastClick[key] = now;
+
+        Count(game.Id).Clicks++;
+        _countsDirty = true;
+        Daily(game.Id, now, clicks: 1);
+        _storage.AppendGameHit(new StoredGameHit(game.Id, "click", user?.Id ?? 0, Visitor(clientId, user, visitorId),
             CleanSource(source), now));
         SaveCounters(game.Id);
     }
@@ -205,6 +232,8 @@ public sealed class GameAnalytics
             live.ClientId = 0;
         foreach (var key in _lastView.Keys.Where(k => k.ClientId == clientId).ToList())
             _lastView.Remove(key);
+        foreach (var key in _lastClick.Keys.Where(k => k.ClientId == clientId).ToList())
+            _lastClick.Remove(key);
     }
 
     /// <summary>Each tick: close silent sessions; re-send the catalog when play counts changed.</summary>
@@ -288,11 +317,12 @@ public sealed class GameAnalytics
     private void SaveCounters(string gameId) => _storage.SaveGameCounters(CountersOf(gameId));
 
     // The game's row and the portal's (empty id) row of the day.
-    private void Daily(string gameId, long now, long views = 0, long launches = 0, long plays = 0, long activeMs = 0)
+    private void Daily(string gameId, long now, long views = 0, long launches = 0, long plays = 0, long activeMs = 0,
+        long clicks = 0)
     {
         var day = DayOf(now);
-        _storage.AddGameDaily(new GameDailyDelta(gameId, day, views, launches, plays, activeMs));
-        _storage.AddGameDaily(new GameDailyDelta(string.Empty, day, views, launches, plays, activeMs));
+        _storage.AddGameDaily(new GameDailyDelta(gameId, day, views, launches, plays, activeMs, Clicks: clicks));
+        _storage.AddGameDaily(new GameDailyDelta(string.Empty, day, views, launches, plays, activeMs, Clicks: clicks));
     }
 
     public static string DayOf(long ms) => DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime.ToString("yyyy-MM-dd");

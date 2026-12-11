@@ -26,6 +26,10 @@ describe('GamesApi', () => {
     expect((fetch.mock.calls[1] as any)[0]).toBe('http://srv/api/games/g1/media?kind=cover');
     await a.setScreenshots('g1', ['b', 'a']);
     expect((fetch.mock.calls[2] as any)[1].body).toBe('{"ids":["b","a"]}');
+    await a.updateGame('g1', { externalUrl: 'https://elsewhere.example/' });
+    expect((fetch.mock.calls[3] as any)[1].body).toBe(
+      '{"externalUrl":"https://elsewhere.example/"}'
+    );
   });
 
   it("turns a refusal into an error with the server's words", async () => {

@@ -20,6 +20,7 @@ import { PresenceSnapshotEvent } from './PresenceSnapshotEvent';
 import { AccountResultEvent } from './AccountResultEvent';
 import { LoginRequest } from './LoginRequest';
 import { SetAvatarRequest } from './SetAvatarRequest';
+import { GameInfo } from './GameInfo';
 
 // Fixed binary samples captured from a known-good encode of each message (see the
 // roadmap's stage-4 test item). These pin the wire format independently of whatever
@@ -76,6 +77,38 @@ describe('protocol round-trip against fixed binary samples', () => {
     expect(decoded.name).toBe('Al');
     expect(decoded.sentAtMs).toBe(1000);
     expect(decoded.artId).toBe('cat');
+  });
+
+  it("GameInfo with a link game's fields matches the server's sample; an old one still decodes", () => {
+    // The same bytes are pinned in the server's ProtocolWireFormatTests.
+    const sample = [20, 254, 255, 255, 255, 1, 0, 0, 0, 103, 254, 255, 255, 255, 1, 0, 0, 0, 115, 254, 255, 255, 255, 1, 0, 0, 0, 116, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 254, 255, 255, 255, 1, 0, 0, 0, 114, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 243, 255, 255, 255, 12, 0, 0, 0, 104, 116, 116, 112, 115, 58, 47, 47, 120, 46, 105, 111, 7, 0, 0, 0];
+    const g = new GameInfo();
+    Object.assign(g, {
+      id: 'g',
+      slug: 's',
+      title: 't',
+      tagline: '',
+      description: '',
+      tags: [],
+      isPublic: true,
+      roomId: 'r',
+      ownerUserId: 1,
+      version: '',
+      playUrl: '',
+      coverUrl: '',
+      headerUrl: '',
+      screenshots: [],
+      externalUrl: 'https://x.io',
+      clicks: 7,
+    });
+    expect(Array.from(GameInfo.serialize(g))).toEqual(sample);
+    const decoded = GameInfo.deserialize(new Uint8Array(sample).buffer)!;
+    expect([decoded.externalUrl, decoded.clicks, decoded.roomId]).toEqual(['https://x.io', 7, 'r']);
+
+    // A server from before link games: 18 members, no address, no clicks.
+    const old = [18, ...sample.slice(1, sample.length - 24)];
+    const before = GameInfo.deserialize(new Uint8Array(old).buffer)!;
+    expect([before.slug, before.externalUrl, before.clicks]).toEqual(['s', null, 0]);
   });
 
   it('a pre-history ChatMessageEvent (2 members) still decodes', () => {

@@ -1,19 +1,20 @@
 import { describe, it, expect } from 'vitest';
 import { compact, duration, fillDays, niceTicks, parseStats, percent, sumDays } from './Stats';
 
-const day = (d: string, plays = 1) => ({
+const day = (d: string, plays = 1, clicks = 0) => ({
   day: d,
   views: 2,
   launches: 1,
   plays,
   activeMs: 1000,
   players: 1,
+  clicks,
 });
 
 describe('Stats', () => {
   it('fills every day of the period, oldest first', () => {
     const days = fillDays(
-      [day('2026-11-22', 3), day('2026-11-24')],
+      [day('2026-11-22', 3), day('2026-11-24', 1, 5)],
       4,
       new Date('2026-11-24T15:00:00Z')
     );
@@ -23,7 +24,7 @@ describe('Stats', () => {
       ['2026-11-23', 0],
       ['2026-11-24', 1],
     ]);
-    expect(sumDays(days)).toEqual({ views: 4, launches: 2, plays: 4, activeMs: 2000 });
+    expect(sumDays(days)).toEqual({ views: 4, launches: 2, plays: 4, activeMs: 2000, clicks: 5 });
   });
 
   it('makes round ticks', () => {
@@ -49,5 +50,30 @@ describe('Stats', () => {
     expect(stats.events).toEqual([]);
     expect(stats.sessions.sessions).toBe(0);
     expect(stats.daily).toHaveLength(1);
+  });
+
+  it('reads an answer from before link games as zero clicks', () => {
+    const old: Record<string, unknown> = { ...day('2026-11-24') };
+    delete old.clicks;
+    const stats = parseStats({
+      days: 7,
+      totals: { views: 1, launches: 1, plays: 1, activeMs: 1 },
+      daily: [old],
+      games: [
+        {
+          gameId: 'g',
+          title: 'G',
+          slug: 'g',
+          views: 1,
+          launches: 1,
+          plays: 1,
+          activeMs: 1,
+          players: 1,
+        },
+      ],
+    });
+    expect(stats.daily[0].clicks).toBe(0);
+    expect(stats.totals?.clicks).toBe(0);
+    expect(stats.games[0].clicks).toBe(0);
   });
 });
