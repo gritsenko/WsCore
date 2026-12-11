@@ -102,3 +102,7 @@ Voxel City стал ROADLANCER и живёт на своём сервере `htt
 `city_live_players` удаляется миграцией v16. Live-канал (`Games/Live/`) и Mechs не трогаются;
 `live/Server.test.ts` теряет случаи города. **Готово, когда:** `dotnet test` и `npm run test` зелёные,
 `/live/voxel-city` на tox отвечает 404, карточка ведёт на roadlancer.
+
+**Сделано в коде, не выпущено** (релиз удаляет таблицы в бою — ждёт подтверждения): v16 удаляет
+и `city_live_players`, и старую `city_players`; `CityPlayback` переехал в `mechs/Playback` (им живут
+мехи); `Integration/LiveSocketTests` вместо города проверяет имя UTF-8 через ростер мехов.

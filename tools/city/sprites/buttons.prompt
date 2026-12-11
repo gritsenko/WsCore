@@ -1,6 +1,0 @@
-Use your image generation tool. Look at ref.png in this directory for the art style (a gritty retro-futurist pixel-art taxi game HUD: rusty metal, warm amber/orange accents, dark outlines; see its buttons "ПРИНЯТЬ ЗАКАЗ" with green arrows and "ОТМЕНИТЬ" with a red X).
-Generate ONE image: a sprite sheet of 8 pixel-art button icons, arranged in a strict 4 columns x 2 rows grid, each icon centred in its own cell with lots of empty space between icons. Background flat solid pure magenta (#FF00FF) everywhere, no gradients, no grid lines, no text, no labels.
-Each icon: chunky pixel art as if drawn on a 16x16 grid (big visible square pixels, no anti-aliasing), 1-pixel near-black outline, bold and readable at small size.
-Row 1: (1) a bright green check mark, (2) a red X cross, (3) a car handbrake lever (grey handle with red button, tilted), (4) a bold amber arrow pointing DOWN (reverse).
-Row 2: (5) three green chevrons pointing right ">>>" (go), (6) a gold credit coin with a stamped letter-like symbol, (7) a small car drifting with curved tyre skid lines behind it, (8) a steering wheel.
-Save the final PNG as buttons.png in the current directory.

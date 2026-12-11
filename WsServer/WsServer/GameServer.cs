@@ -133,7 +133,7 @@ public class GameServer : GameServerBase<GameModel>
         _sessions.DeliverCompleted(); // finished password hashing (claim / login)
         _sessions.FlushPresence();
         _analytics.Tick(); // silent play sessions end; play counts reach the cards
-        _live.Tick(); // games with a server module (Voxel Mechs, Voxel City)
+        _live.Tick(); // games with a server module (Voxel Mechs)
 
         // Nobody in a spatial room (e.g. everyone is in the lobby): skip building and
         // serializing a snapshot no one would receive.

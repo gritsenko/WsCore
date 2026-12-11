@@ -585,90 +585,6 @@ public class SqliteChatStorageTests
     }
 
     [Fact]
-    public void AChatRulesDatabase_IsMigratedToLiveCityPlayers_KeptByPlayerKey()
-    {
-        using var db = new TempDatabase();
-        using (var storage = Open(db.Path))
-        {
-            storage.Load(10);
-            storage.FlushAsync().Wait();
-        }
-        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db.Path};Pooling=False"))
-        {
-            conn.Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DROP TABLE city_live_players; PRAGMA user_version = 12;";
-            cmd.ExecuteNonQuery();
-        }
-        var ann = new StoredCityPlayer("aa11", Money: 1234, Owned: 5, Selected: 2, Damage0: 10, Damage1: 0, Damage2: 100,
-            Deliveries: 42, Earned: 5_000_000_000);
-        var bob = new StoredCityPlayer("bb22", 5, 1, 0, 0, 0, 0, 1, 5);
-        using (var migrated = Open(db.Path))
-        {
-            Assert.Empty(migrated.Load(10).CityPlayers);
-            migrated.SaveCityPlayer(ann with { Money = 1 });
-            migrated.SaveCityPlayer(ann); // the latest replaces
-            migrated.SaveCityPlayer(bob);
-            migrated.FlushAsync().Wait();
-        }
-        using (var reopened = Open(db.Path))
-        {
-            var players = reopened.Load(10).CityPlayers.OrderBy(p => p.Player).ToList();
-            Assert.Equal([ann, bob], players.Select(p => p with { SeenMs = 0 }));
-            Assert.All(players, p => Assert.InRange(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - p.SeenMs, 0, 60_000));
-        }
-        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db.Path};Pooling=False"))
-        {
-            conn.Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = "UPDATE city_live_players SET seen_ms = 1000 WHERE player = 'bb22';";
-            cmd.ExecuteNonQuery();
-        }
-        // Retention: a player unseen as long as a forgotten guest goes.
-        using var pruned = Open(db.Path, userRetentionDays: 30);
-        Assert.Equal(["aa11"], pruned.Load(10).CityPlayers.Select(p => p.Player));
-    }
-
-    [Fact]
-    public void ALiveCityDatabase_IsMigratedToTheStadium_KeepingWhatWasThere()
-    {
-        using var db = new TempDatabase();
-        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db.Path};Pooling=False"))
-        {
-            // A v13 database: city_live_players without the stadium's columns, one player in it.
-            using (var storage = Open(db.Path))
-            {
-                storage.Load(10);
-                storage.FlushAsync().Wait();
-            }
-            conn.Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                DROP TABLE city_live_players;
-                CREATE TABLE city_live_players(player TEXT PRIMARY KEY, money INTEGER NOT NULL DEFAULT 0,
-                    owned INTEGER NOT NULL DEFAULT 1, selected INTEGER NOT NULL DEFAULT 0,
-                    damage0 INTEGER NOT NULL DEFAULT 0, damage1 INTEGER NOT NULL DEFAULT 0,
-                    damage2 INTEGER NOT NULL DEFAULT 0, deliveries INTEGER NOT NULL DEFAULT 0,
-                    earned INTEGER NOT NULL DEFAULT 0, seen_ms INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
-                INSERT INTO city_live_players(player, money, seen_ms) VALUES ('aa11', 77, 1);
-                PRAGMA user_version = 13;
-                """;
-            cmd.ExecuteNonQuery();
-        }
-        using (var migrated = Open(db.Path))
-        {
-            var old = Assert.Single(migrated.Load(10).CityPlayers);
-            Assert.Equal((77, (byte)1, (byte)0, 0), (old.Money, old.Weapons, old.Armor, old.Races));
-            migrated.SaveCityPlayer(old with { Weapons = 7, Armor = 2, GunAmmo = 120, Rockets = 3, Mines = 4, Races = 9, RaceWins = 2 });
-            migrated.FlushAsync().Wait();
-        }
-        using var reopened = Open(db.Path);
-        var player = Assert.Single(reopened.Load(10).CityPlayers);
-        Assert.Equal(((byte)7, (byte)2, 120, 3, 4, 9, 2),
-            (player.Weapons, player.Armor, player.GunAmmo, player.Rockets, player.Mines, player.Races, player.RaceWins));
-    }
-
-    [Fact]
     public void AStadiumDatabase_IsMigratedToLinkGames_KeepingItsGamesAndCounters()
     {
         using var db = new TempDatabase();
@@ -713,6 +629,46 @@ public class SqliteChatStorageTests
         reopened.QueryGameStats("abcdefghij", 0, d => done.TrySetResult(d));
         var day = Assert.Single(done.Task.Result.Days);
         Assert.Equal(("2026-12-10", 1L, 1L, 2L), (day.Day, day.Plays, day.Launches, day.Clicks));
+    }
+
+    [Fact]
+    public void ALinkGamesDatabase_DropsVoxelCitysTables_KeepingTheRest()
+    {
+        using var db = new TempDatabase();
+        using (var storage = Open(db.Path))
+        {
+            storage.Load(10);
+            storage.SaveGame(new StoredGame("abcdefghij", "voxel-city", 3, "Voxel City") { CreatedMs = 1, UpdatedMs = 2 });
+            storage.FlushAsync().Wait();
+        }
+        // Back to schema v15: Voxel City's progress tables still there, with players in them.
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db.Path};Pooling=False"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE city_players(user_id INTEGER PRIMARY KEY, money INTEGER NOT NULL DEFAULT 0);
+                INSERT INTO city_players(user_id, money) VALUES (1, 5);
+                CREATE TABLE city_live_players(player TEXT PRIMARY KEY, money INTEGER NOT NULL DEFAULT 0,
+                    seen_ms INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+                INSERT INTO city_live_players(player, money, seen_ms) VALUES ('aa11', 77, 1);
+                PRAGMA user_version = 15;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        using (var migrated = Open(db.Path))
+            Assert.Equal("Voxel City", Assert.Single(migrated.Load(10).Games).Title);
+
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db.Path};Pooling=False"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('city_players', 'city_live_players');";
+            Assert.Equal(0L, (long)cmd.ExecuteScalar()!);
+            cmd.CommandText = "PRAGMA user_version;";
+            Assert.Equal(16L, (long)cmd.ExecuteScalar()!);
+        }
     }
 
     [Fact]

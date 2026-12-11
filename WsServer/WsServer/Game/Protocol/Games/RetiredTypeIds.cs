@@ -6,7 +6,8 @@ namespace Game.ServerLogic.Games;
 //   event   9  GameFrameEvent    — its latest state relayed down
 //   event  10  GameDataEvent     — its reliable data relayed down
 //   request 160 CityDriveRequest, 161 CityActionRequest — Voxel City's keys and garage over the page
+//         (Voxel City has since moved to its own server — the roadlancer repo)
 //   event 160 CitySnapshotEvent, 161 CityTimedSnapshotEvent, 162 CityFrameEvent,
 //         163 CityProfileEvent, 164 CityNoticeEvent — Voxel City's state relayed to its iframe
 // Games now connect to their module themselves: /live/{slug} (WsServer.Games.Live.LiveSocket;
-// Voxel Mechs: Games/Mechs/MechWire, Voxel City: Games/City/CityWire).
+// Voxel Mechs: Games/Mechs/MechWire).

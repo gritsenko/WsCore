@@ -84,10 +84,8 @@ public static class GameServerHostingExtensions
         services.AddSingleton<ApiTokens>();
         services.AddSingleton<GameCatalog>();
         services.AddSingleton<GameAnalytics>();
-        services.AddSingleton<CityProgress>();
         services.AddSingleton<WsServer.Games.Live.LiveGames>();
         services.AddSingleton<WsServer.Games.Live.ILiveGame, WsServer.Games.Mechs.MechsGame>();
-        services.AddSingleton<WsServer.Games.Live.ILiveGame, CityGame>();
         services.AddSingleton<Leaderboards>();
         services.AddSingleton<LeaderboardRequests>();
 

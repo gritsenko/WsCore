@@ -98,24 +98,21 @@ public sealed class LiveSocketTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Voxel_City_Gives_A_Car_And_Its_City_In_Frames()
+    public async Task The_Handshake_Name_Reaches_The_Module_As_UTF8()
     {
-        using var socket = await Open(CityGame.Slug);
-        await Send(socket, Handshake(7, "Таксист"));
-        await Send(socket, [CityWire.HelloMessage]);
+        using var socket = await Open();
+        await Send(socket, Handshake(7, "Пилот"));
+        await Send(socket, [MechWire.HelloMessage, 0]);
 
-        var seen = new List<byte[]>();
-        while (!(seen.Any(m => m[0] == LiveContext.DataKind && m[1] == CityWire.WelcomeMessage) &&
-                 seen.Any(m => m[0] == LiveContext.DataKind && m[1] == CityWire.ProfileMessage) &&
-                 seen.Any(m => m[0] == LiveContext.FrameKind && m[1] == CityWire.FrameMessage && m[10] == 1)))
-            seen.Add(await Receive(socket) ?? throw new Exception("closed"));
-
-        var welcome = seen.First(m => m[0] == LiveContext.DataKind && m[1] == CityWire.WelcomeMessage);
-        Assert.NotEqual(0u, BitConverter.ToUInt32(welcome, 2)); // the own car
-        Assert.Equal(CityWire.WatchNone, welcome[6]);
-        var frame = seen.Last(m => m[0] == LiveContext.FrameKind);
-        Assert.Equal(welcome[2..6], frame[11..15]); // the one car is ours
-        Assert.Contains("Таксист", Encoding.UTF8.GetString(frame));
+        // The roster (reliable data) names every mech, ours by the name from the handshake.
+        for (var i = 0; ; i++)
+        {
+            Assert.True(i < 200, "no roster with the name");
+            var m = await Receive(socket) ?? throw new Exception("closed");
+            if (m[0] == LiveContext.DataKind && m[1] == MechWire.RosterMessage &&
+                Encoding.UTF8.GetString(m).Contains("Пилот"))
+                break;
+        }
     }
 
     [Fact]

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CityPlayback } from '../city/CityPlayback';
+import { Playback } from './Playback';
 import { jamEvent, jamGameReady, jamScore } from '../live/Jam';
 import { LiveSocket, playerKey } from '../live/LiveSocket';
 import { liveServerUrl } from '../live/Server';
@@ -134,7 +134,7 @@ function saveKind(kind: number): void {
 function start(status: HTMLElement, world: ArenaMeshes): void {
   const viewport = document.querySelector<HTMLElement>('#viewport')!;
   const tags = document.querySelector<HTMLElement>('#tags')!;
-  // Closer than the city: mechs are the show.
+  // Close: mechs are the show.
   const view = new PixelView(viewport, 230);
   const canvas = view.renderer.domElement;
   canvas.tabIndex = 0;
@@ -214,7 +214,7 @@ function start(status: HTMLElement, world: ArenaMeshes): void {
   let joinedAt = -Infinity;
   renderPreviews(view.renderer, hud.previews);
 
-  const playback = new CityPlayback();
+  const playback = new Playback();
   const tracks = new ShotTracks();
   const predictor = new PredictedMech();
   const views = new Map<number, MechView>();
